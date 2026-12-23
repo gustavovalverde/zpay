@@ -22,7 +22,7 @@ zpay depends on:
 | `zally-testkit` | tests | fixtures and mock chain sources. |
 
 Pin: workspace `Cargo.toml` pins one git rev for every zally crate, currently
-`5ac62fa` (after release v0.3.0, on `zinder-client` 1.0 and the NU8 crates).
+`39a1bfe` (after release v0.3.0, on `zinder-client` 1.0 and the NU8 crates).
 This revision provides NU8 signing, payment-disclosure
 production and verification, epoch-pinned native chain reads, separate
 visible and settled tip semantics, typed Zinder transaction submission, and a

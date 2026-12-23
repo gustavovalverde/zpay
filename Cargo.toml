@@ -65,7 +65,7 @@ orchard = "=0.17.0"
 sapling = { package = "sapling-crypto", version = "0.10" }
 zcash_keys = { version = "=0.18.1", features = ["orchard", "sapling", "transparent-inputs"] }
 zcash_address = "=0.15.1"
-zcash-payment-disclosure = { git = "https://github.com/gustavovalverde/zally", rev = "5ac62fa3f74d6c531946438cf6f0d50f4794da7f" }
+zcash-payment-disclosure = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
 zcash_proofs = "=0.32.0"
 zcash_protocol = "=0.12.1"
 zcash_primitives = "=0.32.1"
@@ -88,13 +88,13 @@ zspend-runtime = { version = "0.1.0", path = "crates/zspend-runtime" }
 # has no access to the sibling directory on disk) and `cargo` clones resolve
 # from the same source as local dev. Bump `rev` when promoting an upstream
 # change into zpay.
-zally-chain = { git = "https://github.com/gustavovalverde/zally", rev = "5ac62fa3f74d6c531946438cf6f0d50f4794da7f", features = ["zinder"] }
-zally-core = { git = "https://github.com/gustavovalverde/zally", rev = "5ac62fa3f74d6c531946438cf6f0d50f4794da7f" }
-zally-keys = { git = "https://github.com/gustavovalverde/zally", rev = "5ac62fa3f74d6c531946438cf6f0d50f4794da7f" }
-zally-pczt = { git = "https://github.com/gustavovalverde/zally", rev = "5ac62fa3f74d6c531946438cf6f0d50f4794da7f" }
-zally-storage = { git = "https://github.com/gustavovalverde/zally", rev = "5ac62fa3f74d6c531946438cf6f0d50f4794da7f" }
-zally-testkit = { git = "https://github.com/gustavovalverde/zally", rev = "5ac62fa3f74d6c531946438cf6f0d50f4794da7f" }
-zally-wallet = { git = "https://github.com/gustavovalverde/zally", rev = "5ac62fa3f74d6c531946438cf6f0d50f4794da7f", features = ["zinder"] }
+zally-chain = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3", features = ["zinder"] }
+zally-core = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zally-keys = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zally-pczt = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zally-storage = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zally-testkit = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zally-wallet = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3", features = ["zinder"] }
 zinder-client = { version = "=1.0.0-beta.1", default-features = false, features = ["remote"] }
 
 [workspace.lints.rust]
