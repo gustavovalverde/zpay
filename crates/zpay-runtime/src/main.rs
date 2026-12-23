@@ -1100,7 +1100,7 @@ enum AnySubmitter {
     /// to `SettleError::ChainUnavailable` and the wire layer surfaces as 502.
     Rejecting(zally_core::Network),
     /// Production submitter backed by zinder's
-    /// `WalletQuery.BroadcastTransaction`. Boxed because the underlying
+    /// `ChainIndex.BroadcastTransaction`. Boxed because the underlying
     /// `RemoteChainIndex` carries a tonic `Endpoint` of several hundred
     /// bytes, while the `Rejecting` variant is unit-sized; clippy's
     /// `large_enum_variant` rule prefers indirection.
@@ -1139,7 +1139,7 @@ enum AnyTransactionFetcher {
     /// call returns `FetchError::Unavailable`, which the local verifier
     /// surfaces as `chain_presence: "oracle_unavailable"` on the wire.
     Rejecting(RejectingTransactionFetcher),
-    /// Production fetcher backed by zinder's explorer plane.
+    /// Production fetcher backed by zinder's `ChainIndex`.
     ///
     /// Boxed because the underlying tonic `Endpoint` is several hundred
     /// bytes, while the `Rejecting` variant is unit-sized; clippy's
@@ -1627,14 +1627,13 @@ impl ResolvedConfig {
                 .is_ok_and(|raw| parse_truthy(&raw));
         let cors_allowlist = std::env::var("ZPAY_SERVER__CORS__ALLOWLIST")
             .ok()
-            .map(|raw| {
+            .map_or_default(|raw| {
                 raw.split(',')
                     .map(str::trim)
                     .filter(|origin| !origin.is_empty())
                     .map(str::to_owned)
                     .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+            });
 
         Ok(Self {
             app_bind_addr,

@@ -51,7 +51,7 @@ struct Cli {
     /// identity, sealed seed, and libSQL DB here.
     #[arg(long, env = "ZPAY_E2E_WALLET_DIR")]
     wallet_dir: PathBuf,
-    /// Zinder `WalletQuery` gRPC endpoint for the chain source.
+    /// Zinder native gRPC endpoint for the chain source.
     #[arg(
         long,
         env = "ZPAY_E2E_ZINDER_URL",

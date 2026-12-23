@@ -18,7 +18,7 @@ ARG APP_USER=zpay
 ARG APP_HOME=/app
 
 # --- Stage 1: Builder ---
-FROM rust:1.95-trixie AS builder
+FROM rust:1.100-trixie AS builder
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 ARG APP_HOME
@@ -50,7 +50,7 @@ RUN cargo build --locked --release --bin zpay-runtime && \
     cp ${APP_HOME}/target/release/zpay-runtime ${APP_HOME}/zpay-runtime
 
 # --- Stage 2: Runtime ---
-# Trixie-slim matches the rust:1.95-trixie builder so the binary's
+# Trixie-slim matches the rust:1.100-trixie builder so the binary's
 # glibc + libstdc++ symbol requirements (e.g. GLIBC_2.38,
 # GLIBCXX_3.4.31) are satisfied. Mixing a trixie-built binary with a
 # bookworm-slim runtime fails with dynamic-linker version errors.

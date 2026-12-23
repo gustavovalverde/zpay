@@ -640,7 +640,7 @@ mod tests {
         let verified = verify_dpop_proof("POST", "https://example.test/x", &proof, &store)
             .await
             .map_err(|err| format!("expected ok, got {err:?}"))?;
-        assert!(!verified.jkt.is_empty());
+        assert_ne!(verified.jkt, "");
         Ok(())
     }
 
