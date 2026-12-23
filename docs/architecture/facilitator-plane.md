@@ -70,7 +70,12 @@ Steps:
    The prefix is 66 bytes without an evidence pack and 98 bytes with one; the
    wallet zero-pads it to a 512-byte ZIP-302 Arbitrary memo. Callers never
    pre-hash any input; the server derives the domain-separated hashes.
-3. Derive `expiry_height` from the chain tip plus the delta.
+3. Derive `expiry_height` from the chain tip plus the delta. The default delta
+   is 40 blocks before NU7 and 120 blocks from NU7, about 50 minutes either way.
+   A payee can set its own `expiry_delta_blocks`. The network cannot mine the
+   payment after `expiry_height`, so keep `max_validity_seconds` below the delta
+   times the block spacing (25 seconds from NU7). The wallet must sign for this
+   exact height: `/settle` refuses any other, including the wallet's own default.
 4. Generate `payment_id` (ULID) and insert the prepared row with TTL.
 5. Return `Preparation { payment_id, payment_uri, memo_bytes, expiry_height,
    amount_zat }`.
