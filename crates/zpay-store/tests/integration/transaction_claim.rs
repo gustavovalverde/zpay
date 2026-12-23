@@ -17,23 +17,23 @@ use zpay_core::settle::{
     PcztSettlementError, PcztSettlementRequest, VerifiedPcztSettlement,
     broadcast_verified_pczt_settlement,
 };
-use zpay_core::status::{SettlementLedger, SettlementLedgerStore};
+use zpay_core::status::{SettlementLedger, SettlementLedgerStore, TransactionClaim};
 use zpay_core::types::{PaymentId, PaymentNetwork, Zatoshis};
 use zpay_store::{
     LibsqlSettlementLedgerStore, SCHEMA_VERSION, StoreConnection, open_and_migrate, run_migrations,
 };
 
-type TestResult = Result<(), Box<dyn Error>>;
+type TestOutcome = Result<(), Box<dyn Error>>;
 
 const TRANSACTION_ID: &str = "abababababababababababababababababababababababababababababababab";
 const CONCURRENT_REQUEST_COUNT: usize = 16;
 
 /// Schema version 4, as the published migrations create it.
 const V4_MIGRATIONS: [&str; 4] = [
-    include_str!("../migrations/0001_initial.sql"),
-    include_str!("../migrations/0002_reorg_aware_settlement.sql"),
-    include_str!("../migrations/0003_settlement_ledger_payee_and_amount.sql"),
-    include_str!("../migrations/0004_settlement_outcome_columns.sql"),
+    include_str!("../../migrations/0001_initial.sql"),
+    include_str!("../../migrations/0002_reorg_aware_settlement.sql"),
+    include_str!("../../migrations/0003_settlement_ledger_payee_and_amount.sql"),
+    include_str!("../../migrations/0004_settlement_outcome_columns.sql"),
 ];
 
 enum StubChain {
@@ -107,7 +107,7 @@ async fn libsql_ledger(temp: &TempDir) -> Result<LibsqlSettlementLedgerStore, Bo
     ))
 }
 
-async fn assert_belongs_to_first_payment<L: SettlementLedgerStore>(ledger: &L) -> TestResult {
+async fn assert_belongs_to_first_payment<L: SettlementLedgerStore>(ledger: &L) -> TestOutcome {
     let (paid, unpaid) = (payment("paid"), payment("unpaid"));
     assert!(settle(ledger, Some(&paid), &StubChain::Accepting).await?);
     assert!(settle(ledger, Some(&paid), &StubChain::Accepting).await?);
@@ -118,7 +118,7 @@ async fn assert_belongs_to_first_payment<L: SettlementLedgerStore>(ledger: &L) -
 
 async fn assert_unidentified_request_succeeds_once<L: SettlementLedgerStore>(
     ledger: &L,
-) -> TestResult {
+) -> TestOutcome {
     let unreachable = settle(ledger, None, &StubChain::Unreachable).await;
     assert!(matches!(
         unreachable,
@@ -128,6 +128,31 @@ async fn assert_unidentified_request_succeeds_once<L: SettlementLedgerStore>(
     assert!(settle(ledger, None, &StubChain::Accepting).await?);
     assert!(!settle(ledger, None, &StubChain::Accepting).await?);
     assert!(!settle(ledger, Some(&payment("later")), &StubChain::Accepting).await?);
+    Ok(())
+}
+
+/// Claims for one payment on Testnet, then retries it on each network.
+async fn assert_refuses_another_network<L: SettlementLedgerStore>(ledger: &L) -> TestOutcome {
+    let claim_on = |network| TransactionClaim {
+        transaction_id: TRANSACTION_ID.to_owned(),
+        network: Some(network),
+        payment_id: Some(payment("paid")),
+        pay_to: Some("utest1payee".to_owned()),
+        claimed_at_unix_seconds: 1_700_000_000,
+        is_credited: false,
+    };
+    let first = claim_on(PaymentNetwork::Testnet);
+    assert!(ledger.claim_transaction(first.clone()).await?);
+    assert!(
+        !ledger
+            .claim_transaction(claim_on(PaymentNetwork::Mainnet))
+            .await?
+    );
+    assert!(ledger.claim_transaction(first.clone()).await?);
+    assert_eq!(
+        ledger.find_transaction_claim(TRANSACTION_ID).await?,
+        Some(first)
+    );
     Ok(())
 }
 
@@ -169,29 +194,40 @@ where
 }
 
 #[tokio::test]
-async fn memory_transaction_belongs_to_the_first_payment() -> TestResult {
+async fn memory_transaction_belongs_to_the_first_payment() -> TestOutcome {
     assert_belongs_to_first_payment(&SettlementLedger::new()).await
 }
 
 #[tokio::test]
-async fn libsql_transaction_belongs_to_the_first_payment() -> TestResult {
+async fn libsql_transaction_belongs_to_the_first_payment() -> TestOutcome {
     let temp = TempDir::new()?;
     assert_belongs_to_first_payment(&libsql_ledger(&temp).await?).await
 }
 
 #[tokio::test]
-async fn memory_unidentified_request_succeeds_once() -> TestResult {
+async fn memory_unidentified_request_succeeds_once() -> TestOutcome {
     assert_unidentified_request_succeeds_once(&SettlementLedger::new()).await
 }
 
 #[tokio::test]
-async fn libsql_unidentified_request_succeeds_once() -> TestResult {
+async fn libsql_unidentified_request_succeeds_once() -> TestOutcome {
     let temp = TempDir::new()?;
     assert_unidentified_request_succeeds_once(&libsql_ledger(&temp).await?).await
 }
 
+#[tokio::test]
+async fn memory_claim_refuses_another_network() -> TestOutcome {
+    assert_refuses_another_network(&SettlementLedger::new()).await
+}
+
+#[tokio::test]
+async fn libsql_claim_refuses_another_network() -> TestOutcome {
+    let temp = TempDir::new()?;
+    assert_refuses_another_network(&libsql_ledger(&temp).await?).await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn memory_concurrent_requests_succeed_once() -> TestResult {
+async fn memory_concurrent_requests_succeed_once() -> TestOutcome {
     for is_identified in [true, false] {
         let ledger = Arc::new(SettlementLedger::new());
         let requests = (0..CONCURRENT_REQUEST_COUNT)
@@ -206,7 +242,7 @@ async fn memory_concurrent_requests_succeed_once() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn libsql_concurrent_requests_succeed_once() -> TestResult {
+async fn libsql_concurrent_requests_succeed_once() -> TestOutcome {
     for is_identified in [true, false] {
         let temp = TempDir::new()?;
         // Two connections stand in for two zpay processes on one database.
@@ -226,7 +262,7 @@ async fn libsql_concurrent_requests_succeed_once() -> TestResult {
 }
 
 #[tokio::test]
-async fn failed_broadcast_keeps_the_transaction_for_the_same_payment() -> TestResult {
+async fn failed_broadcast_keeps_the_transaction_for_the_same_payment() -> TestOutcome {
     let temp = TempDir::new()?;
     let ledger = libsql_ledger(&temp).await?;
     let (first, second) = (payment("first"), payment("second"));
@@ -238,7 +274,7 @@ async fn failed_broadcast_keeps_the_transaction_for_the_same_payment() -> TestRe
 }
 
 #[tokio::test]
-async fn claims_survive_a_restart() -> TestResult {
+async fn claims_survive_a_restart() -> TestOutcome {
     for payment_id in [Some(payment("paid")), None] {
         let temp = TempDir::new()?;
         let ledger = libsql_ledger(&temp).await?;
@@ -257,7 +293,7 @@ async fn claims_survive_a_restart() -> TestResult {
 }
 
 #[tokio::test]
-async fn upgrade_credits_each_settled_transaction_to_its_first_payment() -> TestResult {
+async fn upgrade_credits_each_settled_transaction_to_its_first_payment() -> TestOutcome {
     let temp = TempDir::new()?;
     let connection = StoreConnection::open(&store_url(&temp), None).await?;
     for migration in V4_MIGRATIONS {
@@ -318,7 +354,7 @@ async fn upgrade_credits_each_settled_transaction_to_its_first_payment() -> Test
         .await?
         .ok_or("the settled transaction has no claim")?;
     assert_eq!(claim.payment_id, Some(payment("b-paid")));
-    assert_eq!(claim.pay_to, None);
+    assert_eq!((claim.network, claim.pay_to), (None, None));
     assert_eq!(claim.claimed_at_unix_seconds, 1_700_000_000);
     assert_eq!(
         ledger
@@ -327,6 +363,7 @@ async fn upgrade_credits_each_settled_transaction_to_its_first_payment() -> Test
             .and_then(|claim| claim.payment_id),
         Some(payment("c-other"))
     );
+    assert!(settle(&ledger, Some(&payment("b-paid")), &StubChain::Accepting).await?);
     assert!(!settle(&ledger, Some(&payment("new")), &StubChain::Accepting).await?);
     assert!(!settle(&ledger, None, &StubChain::Accepting).await?);
     Ok(())

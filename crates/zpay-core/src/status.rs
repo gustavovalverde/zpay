@@ -18,7 +18,7 @@ use crate::broadcast::BroadcastOutcome;
 use crate::chain_status::ChainStatusView;
 use crate::prepare::PreparedTxStore;
 use crate::store::StoreError;
-use crate::types::{PayeeId, PaymentId, Zatoshis};
+use crate::types::{PayeeId, PaymentId, PaymentNetwork, Zatoshis};
 
 #[cfg(feature = "in_memory")]
 use parking_lot::Mutex;
@@ -209,6 +209,9 @@ pub struct SuccessKindRow {
 pub struct TransactionClaim {
     /// Hex-encoded ZIP-244 transaction id, computed from the signed bytes.
     pub transaction_id: String,
+    /// Network the payment settles on. `None` for a transaction settled before
+    /// zpay recorded claims.
+    pub network: Option<PaymentNetwork>,
     /// Payment the transaction belongs to. `None` for an x402 request without
     /// `zpayPaymentId`.
     pub payment_id: Option<PaymentId>,
@@ -223,14 +226,20 @@ pub struct TransactionClaim {
 }
 
 impl TransactionClaim {
-    /// Returns `true` when a request for `payment_id` may still settle with this
-    /// transaction.
+    /// Returns `true` when a request for `payment_id` on `network` may still
+    /// settle with this transaction.
     ///
     /// Requests without a payment ID are indistinguishable from each other, so
     /// they share the claim only until one of them succeeds.
     #[must_use]
-    pub fn is_open_to(&self, payment_id: Option<&PaymentId>) -> bool {
-        self.payment_id.as_ref() == payment_id && !self.is_credited
+    pub fn is_open_to(
+        &self,
+        network: Option<PaymentNetwork>,
+        payment_id: Option<&PaymentId>,
+    ) -> bool {
+        (self.network.is_none() || self.network == network)
+            && self.payment_id.as_ref() == payment_id
+            && !self.is_credited
     }
 }
 
@@ -319,7 +328,7 @@ pub trait SettlementLedgerStore: Send + Sync {
     ///
     /// Returns `true` when the transaction is open to this payment
     /// ([`TransactionClaim::is_open_to`]), including on a retry, and `false`
-    /// when it belongs to another payment.
+    /// when it belongs to another payment or network.
     fn claim_transaction(
         &self,
         claim: TransactionClaim,
@@ -483,13 +492,14 @@ impl SettlementLedgerStore for SettlementLedger {
     }
 
     async fn claim_transaction(&self, claim: TransactionClaim) -> Result<bool, StoreError> {
+        let network = claim.network;
         let payment_id = claim.payment_id.clone();
         Ok(self
             .transaction_claims
             .lock()
             .entry(claim.transaction_id.clone())
             .or_insert(claim)
-            .is_open_to(payment_id.as_ref()))
+            .is_open_to(network, payment_id.as_ref()))
     }
 
     async fn find_transaction_claim(
@@ -504,7 +514,7 @@ impl SettlementLedgerStore for SettlementLedger {
             .transaction_claims
             .lock()
             .get_mut(transaction_id)
-            .filter(|claim| claim.is_open_to(None))
+            .filter(|claim| claim.payment_id.is_none() && !claim.is_credited)
             .map(|claim| claim.is_credited = true)
             .is_some())
     }

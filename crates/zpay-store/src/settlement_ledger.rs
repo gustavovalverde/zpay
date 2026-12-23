@@ -9,6 +9,8 @@ use zpay_core::status::{
 use zpay_core::store::StoreError;
 use zpay_core::types::{PayeeId, PaymentId, Zatoshis};
 
+use crate::prepared_tx::{network_to_sql, sql_to_network};
+
 use crate::connection::StoreConnection;
 
 /// libSQL-backed settlement ledger.
@@ -299,11 +301,12 @@ impl SettlementLedgerStore for LibsqlSettlementLedgerStore {
         self.connection
             .execute(
                 "INSERT INTO transaction_claim (\
-                    transaction_id, payment_id, pay_to, claimed_at_unix_seconds\
-                ) VALUES (?, ?, ?, ?) \
+                    transaction_id, network, payment_id, pay_to, claimed_at_unix_seconds\
+                ) VALUES (?, ?, ?, ?, ?) \
                 ON CONFLICT(transaction_id) DO NOTHING",
                 params![
                     claim.transaction_id.clone(),
+                    claim.network.map(network_to_sql),
                     claim
                         .payment_id
                         .as_ref()
@@ -322,7 +325,7 @@ impl SettlementLedgerStore for LibsqlSettlementLedgerStore {
             .ok_or_else(|| StoreError::Unavailable {
                 reason: "transaction claim missing after insert".to_owned(),
             })?;
-        Ok(holder.is_open_to(claim.payment_id.as_ref()))
+        Ok(holder.is_open_to(claim.network, claim.payment_id.as_ref()))
     }
 
     async fn find_transaction_claim(
@@ -332,7 +335,7 @@ impl SettlementLedgerStore for LibsqlSettlementLedgerStore {
         let mut rows = self
             .connection
             .query(
-                "SELECT payment_id, pay_to, claimed_at_unix_seconds, is_credited \
+                "SELECT network, payment_id, pay_to, claimed_at_unix_seconds, is_credited \
                 FROM transaction_claim WHERE transaction_id = ?",
                 params![transaction_id],
             )
@@ -350,13 +353,18 @@ impl SettlementLedgerStore for LibsqlSettlementLedgerStore {
         };
         Ok(Some(TransactionClaim {
             transaction_id: transaction_id.to_owned(),
-            payment_id: row
+            network: row
                 .get::<Option<String>>(0)
                 .map_err(malformed)?
+                .map(|network| sql_to_network(&network))
+                .transpose()?,
+            payment_id: row
+                .get::<Option<String>>(1)
+                .map_err(malformed)?
                 .map(PaymentId),
-            pay_to: row.get(1).map_err(malformed)?,
-            claimed_at_unix_seconds: row.get(2).map_err(malformed)?,
-            is_credited: row.get::<i64>(3).map_err(malformed)? != 0,
+            pay_to: row.get(2).map_err(malformed)?,
+            claimed_at_unix_seconds: row.get(3).map_err(malformed)?,
+            is_credited: row.get::<i64>(4).map_err(malformed)? != 0,
         }))
     }
 

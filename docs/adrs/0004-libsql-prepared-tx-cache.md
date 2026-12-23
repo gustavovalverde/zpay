@@ -75,9 +75,9 @@ column and invariant):
   Duplicate rows to carry a transaction ID and no upstream message; failure
   rows carry an upstream message and no transaction ID. Rows are mutated by
   the confirmation and reorg paths as chain state changes.
-- `transaction_claim (transaction_id TEXT PRIMARY KEY, payment_id TEXT, pay_to
-  TEXT, claimed_at_unix_seconds INTEGER NOT NULL, is_credited INTEGER NOT
-  NULL)`. The one payment each transaction may pay for. Rows are never deleted.
+- `transaction_claim (transaction_id TEXT PRIMARY KEY, network TEXT, payment_id
+  TEXT, pay_to TEXT, claimed_at_unix_seconds INTEGER NOT NULL, is_credited
+  INTEGER NOT NULL)`. The one payment each transaction may pay for. Rows are never deleted.
 - `bearer_key_hash (key_hash BLOB PRIMARY KEY, label TEXT,
   created_at_unix_seconds INTEGER, revoked_at_unix_seconds INTEGER)`
 
@@ -357,7 +357,8 @@ states the rule.
 
 The migration creates a claim for each transaction in `settlement_ledger`. If a
 transaction settled several payments, the earliest one keeps it. The ledger rows
-do not change. The ledger never held x402 payments without `zpayPaymentId`, so
-their transactions have no claim after the upgrade.
+do not change. `network` and `pay_to` are null for these claims, because the
+ledger recorded neither. The ledger never held x402 payments without
+`zpayPaymentId`, so their transactions have no claim after the upgrade.
 
 An earlier zpay refuses to start on a version 5 database.

@@ -8,18 +8,23 @@
 -- `payment_id` is NULL for an x402 request without `zpayPaymentId`. Two such
 -- requests cannot be told apart, so `is_credited` records that one of them
 -- already succeeded.
+--
+-- `network` and `pay_to` are NULL only for rows this migration creates, because
+-- `settlement_ledger` recorded neither.
 
 CREATE TABLE transaction_claim (
     transaction_id          TEXT    PRIMARY KEY,
+    network                 TEXT    CHECK (network IN ('mainnet', 'testnet', 'regtest')),
     payment_id              TEXT,
     pay_to                  TEXT,
     claimed_at_unix_seconds INTEGER NOT NULL,
     is_credited             INTEGER NOT NULL DEFAULT 0 CHECK (is_credited IN (0, 1)),
-    CHECK (payment_id IS NULL OR is_credited = 0)
+    CHECK (payment_id IS NULL OR is_credited = 0),
+    CHECK ((network IS NULL) = (pay_to IS NULL))
 );
 
 -- Transactions settled before this migration belong to the payment that
--- settled first. Their recipient was not recorded.
+-- settled first.
 INSERT INTO transaction_claim (transaction_id, payment_id, claimed_at_unix_seconds)
 SELECT transaction_id, payment_id, settled_at_unix_seconds
 FROM (

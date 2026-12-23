@@ -533,11 +533,14 @@ where
             }
         };
         let verification = match verify_pczt_settlement(&settlement_request) {
-            Ok(verified) => {
-                check_transaction_is_open(&request, &verified.transaction_id, state.ledger.as_ref())
-                    .await
-                    .map(|()| verified)
-            }
+            Ok(verified) => check_transaction_is_open(
+                &request,
+                settlement_request.network,
+                &verified.transaction_id,
+                state.ledger.as_ref(),
+            )
+            .await
+            .map(|()| verified),
             Err(err) => Err(err.reason_code()),
         };
         match verification {
@@ -688,6 +691,7 @@ where
 /// Advisory: only the claim taken at settle is atomic.
 async fn check_transaction_is_open<L>(
     request: &FacilitatorRequest,
+    network: PaymentNetwork,
     transaction_id: &str,
     ledger: &L,
 ) -> Result<(), &'static str>
@@ -699,7 +703,7 @@ where
         .find_transaction_claim(transaction_id)
         .await
         .map_err(|_| "zpay_payment_ledger_unavailable")?;
-    if claim.is_none_or(|claim| claim.is_open_to(payment_id.as_ref())) {
+    if claim.is_none_or(|claim| claim.is_open_to(Some(network), payment_id.as_ref())) {
         Ok(())
     } else {
         Err(DUPLICATE_SETTLEMENT_REASON)
@@ -737,7 +741,7 @@ where
         )
         .await?;
         let is_same_payment = claim.is_some_and(|claim| {
-            claim.is_open_to(Some(payment_id))
+            claim.is_open_to(Some(settlement_request.network), Some(payment_id))
                 && claim.pay_to.as_ref() == Some(&settlement_request.pay_to)
         }) && snapshot.status != PaymentStatus::Expired;
         Ok::<_, zpay_core::store::StoreError>(

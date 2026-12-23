@@ -384,6 +384,7 @@ where
     }
     let is_claimed = claim_transaction(
         &verified.transaction_id,
+        request.network,
         payment_id,
         &request.pay_to,
         ledger,
@@ -420,6 +421,7 @@ where
 
 async fn claim_transaction<L>(
     transaction_id: &str,
+    network: PaymentNetwork,
     payment_id: Option<&PaymentId>,
     pay_to: &str,
     ledger: &L,
@@ -430,6 +432,7 @@ where
     ledger
         .claim_transaction(TransactionClaim {
             transaction_id: transaction_id.to_owned(),
+            network: Some(network),
             payment_id: payment_id.cloned(),
             pay_to: Some(pay_to.to_owned()),
             claimed_at_unix_seconds: current_unix_seconds(),
@@ -545,6 +548,7 @@ where
     let transaction_id = parse_signed_transaction_id(&request.raw_tx_hex)?;
     let is_claimed = claim_transaction(
         &transaction_id,
+        prepared.network,
         Some(&request.payment_id),
         &prepared.recipient_unified_address,
         ledger,

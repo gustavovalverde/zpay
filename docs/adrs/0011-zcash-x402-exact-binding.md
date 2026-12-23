@@ -124,6 +124,8 @@ payment. zpay therefore keeps a claim for every transaction ID it settles, in th
   payment is still valid. After that, zpay answers `zpay_payment_not_prepared`
   even if the transaction was broadcast, so check the transaction on chain before
   you ask the buyer to pay again.
+- A claim records its network. zpay refuses the transaction for a payment on
+  another network.
 - zpay cannot tell who made a public transaction. If the transaction is broadcast
   before zpay receives it, another caller can claim it first, even with a copy
   that the network rejects. The buyer must then sign a new one. Send the
@@ -131,6 +133,9 @@ payment. zpay therefore keeps a claim for every transaction ID it settles, in th
 - **With `extra.zpayPaymentId`**, the transaction belongs to that payment. An
   exact retry succeeds again, also after settlement, unless the transaction
   expired unmined. Every other request with the transaction is refused.
+  An x402 retry of a payment that settled before store schema version 5 is also
+  refused, because zpay had not recorded its recipient. Check that transaction on
+  chain.
 - **Without `extra.zpayPaymentId`**, zpay cannot tell a retry from a second
   purchase of the same resource. The transaction succeeds once, and later
   requests are refused. A request that failed before success can be retried.
