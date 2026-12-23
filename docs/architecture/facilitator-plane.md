@@ -108,11 +108,14 @@ Steps:
 `invalid_encoding`, `rejected`, `unknown`.
 
 `accepted` also covers a transaction the node has queued but not yet verified.
-zpay keeps watching it because it can still be mined. If the node drops it, the
-payment stays `broadcast` until its expiry height passes, then reports
-`expired`, and the payer must prepare again. Treat only `mined` or `final` as
-payment, including on the x402 settle route, where a queued transaction returns
-`success: true`.
+For a prepared payment, zpay keeps watching it because it can still be mined. If
+the node drops it, the payment stays `broadcast` until its expiry height passes,
+then reports `expired`, and the payer must prepare again. Treat only `mined` or
+`final` as payment.
+
+The x402 settle route also returns `success: true` for a queued transaction. zpay
+does not track an x402 request without `zpayPaymentId`, so its payee must confirm
+the returned transaction ID on chain.
 
 There is no Proof-of-Human step at settle. Spend-policy authority for the
 agent-signed path lives in the identity issuer (see
