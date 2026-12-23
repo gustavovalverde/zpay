@@ -1,4 +1,4 @@
-//! Production payment-disclosure transaction fetcher backed by `WalletQuery`.
+//! Production payment-disclosure transaction fetcher backed by zinder's `ChainIndex`.
 
 use zinder_client::{ChainIndex, RemoteChainIndex, TransactionId, TxStatus};
 use zpay_core::disclosure_fetcher::{DisclosedTransaction, DisclosureFetcher, FetchError};
@@ -48,7 +48,7 @@ impl DisclosureFetcher for ZinderTransactionFetcher {
             mined
                 .raw_transaction_bytes
                 .ok_or_else(|| FetchError::Unavailable {
-                    reason: "zinder does not retain transaction blobs; set storage.raw_blob_policy to transactions or all before ingest"
+                    reason: "zinder does not retain transaction blobs; set storage.full_blocks and rebuild its canonical store"
                         .to_owned(),
                 })?;
         Ok(DisclosedTransaction::new(

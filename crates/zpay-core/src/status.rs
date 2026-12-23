@@ -18,7 +18,7 @@ use crate::broadcast::BroadcastOutcome;
 use crate::chain_status::ChainStatusView;
 use crate::prepare::PreparedTxStore;
 use crate::store::StoreError;
-use crate::types::{PayeeId, PaymentId, Zatoshis};
+use crate::types::{PayeeId, PaymentId, PaymentNetwork, Zatoshis};
 
 #[cfg(feature = "in_memory")]
 use parking_lot::Mutex;
@@ -199,6 +199,50 @@ pub struct SuccessKindRow {
     pub mined_block_height: Option<u64>,
 }
 
+/// The one payment a transaction ID may pay for.
+///
+/// A settle attempt claims its transaction before it broadcasts. The claim is
+/// never released, even when the broadcast fails: the same payment can retry,
+/// and any other payment needs its own transaction. See
+/// [ADR-0011](https://github.com/gustavovalverde/zpay/blob/main/docs/adrs/0011-zcash-x402-exact-binding.md).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransactionClaim {
+    /// Hex-encoded ZIP-244 transaction id, computed from the signed bytes.
+    pub transaction_id: String,
+    /// Network the payment settles on. `None` for a transaction settled before
+    /// zpay recorded claims.
+    pub network: Option<PaymentNetwork>,
+    /// Payment the transaction belongs to. `None` for an x402 request without
+    /// `zpayPaymentId`.
+    pub payment_id: Option<PaymentId>,
+    /// Recipient address the payment requires. `None` for a transaction settled
+    /// before zpay recorded claims.
+    pub pay_to: Option<String>,
+    /// Wall-clock timestamp of the first settle attempt.
+    pub claimed_at_unix_seconds: i64,
+    /// Whether a request without a payment ID already succeeded with this
+    /// transaction. Always `false` when `payment_id` is set.
+    pub is_credited: bool,
+}
+
+impl TransactionClaim {
+    /// Returns `true` when a request for `payment_id` on `network` may still
+    /// settle with this transaction.
+    ///
+    /// Requests without a payment ID are indistinguishable from each other, so
+    /// they share the claim only until one of them succeeds.
+    #[must_use]
+    pub fn is_open_to(
+        &self,
+        network: Option<PaymentNetwork>,
+        payment_id: Option<&PaymentId>,
+    ) -> bool {
+        (self.network.is_none() || self.network == network)
+            && self.payment_id.as_ref() == payment_id
+            && !self.is_credited
+    }
+}
+
 /// Storage trait for the settle outcome ledger.
 ///
 /// Append-mostly: a retried settle overwrites the prior row for the
@@ -278,6 +322,32 @@ pub trait SettlementLedgerStore: Send + Sync {
         reverted_end_height: u64,
         reorged_at_unix_seconds: i64,
     ) -> impl Future<Output = Result<Vec<PaymentId>, StoreError>> + Send;
+
+    /// Claim `claim.transaction_id` for `claim.payment_id`, atomically across
+    /// concurrent callers. The first claim wins.
+    ///
+    /// Returns `true` when the transaction is open to this payment
+    /// ([`TransactionClaim::is_open_to`]), including on a retry, and `false`
+    /// when it belongs to another payment or network.
+    fn claim_transaction(
+        &self,
+        claim: TransactionClaim,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Look up the claim on `transaction_id`, or `None` when no settle attempt
+    /// has used it.
+    fn find_transaction_claim(
+        &self,
+        transaction_id: &str,
+    ) -> impl Future<Output = Result<Option<TransactionClaim>, StoreError>> + Send;
+
+    /// Mark a claim without a payment ID as credited, atomically. Returns
+    /// `true` for exactly one caller, which is the only one that may report
+    /// success.
+    fn credit_unidentified_claim(
+        &self,
+        transaction_id: &str,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 /// In-memory implementation of [`SettlementLedgerStore`].
@@ -288,6 +358,7 @@ pub trait SettlementLedgerStore: Send + Sync {
 #[derive(Debug, Default)]
 pub struct SettlementLedger {
     entries: Mutex<HashMap<PaymentId, SettlementLedgerEntry>>,
+    transaction_claims: Mutex<HashMap<String, TransactionClaim>>,
 }
 
 #[cfg(feature = "in_memory")]
@@ -418,6 +489,34 @@ impl SettlementLedgerStore for SettlementLedger {
         }
         drop(guard);
         Ok(downgraded)
+    }
+
+    async fn claim_transaction(&self, claim: TransactionClaim) -> Result<bool, StoreError> {
+        let network = claim.network;
+        let payment_id = claim.payment_id.clone();
+        Ok(self
+            .transaction_claims
+            .lock()
+            .entry(claim.transaction_id.clone())
+            .or_insert(claim)
+            .is_open_to(network, payment_id.as_ref()))
+    }
+
+    async fn find_transaction_claim(
+        &self,
+        transaction_id: &str,
+    ) -> Result<Option<TransactionClaim>, StoreError> {
+        Ok(self.transaction_claims.lock().get(transaction_id).cloned())
+    }
+
+    async fn credit_unidentified_claim(&self, transaction_id: &str) -> Result<bool, StoreError> {
+        Ok(self
+            .transaction_claims
+            .lock()
+            .get_mut(transaction_id)
+            .filter(|claim| claim.payment_id.is_none() && !claim.is_credited)
+            .map(|claim| claim.is_credited = true)
+            .is_some())
     }
 }
 

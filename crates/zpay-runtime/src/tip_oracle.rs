@@ -78,7 +78,7 @@ impl ChainTipOracle for StaticTipOracle {
 pub(crate) enum AnyTipOracle {
     /// Static fallback when no chain plane is configured.
     Static(StaticTipOracle),
-    /// Production oracle backed by zinder's `WalletQuery`.
+    /// Production oracle backed by zinder's `ChainIndex`.
     ///
     /// Boxed because `RemoteChainIndex` carries a tonic `Endpoint` of
     /// several hundred bytes while the `Static` variant is small;

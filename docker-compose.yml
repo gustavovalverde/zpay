@@ -33,13 +33,14 @@ services:
       ZPAY_STORE__BACKEND: libsql
       ZPAY_STORE__URL: file:/var/lib/zpay/zpay.libsql
       ZPAY_PAYEES__CONFIG_PATH: /etc/zpay/payees.toml
-      # Testnet zinder native WalletQuery endpoint used by the broadcast
-      # plane, tip oracle, and confirmation oracle. The default points
-      # at the in-network `zinder-query` alias on the shared
-      # `z3-testnet` network; bring up the zinder-testnet stack first
-      # (`docker compose -f /path/to/zinder/compose.yml up -d`) or
-      # override with your own native WalletQuery endpoint.
-      ZPAY_CHAIN_SOURCE_URL: ${ZPAY_CHAIN_SOURCE_URL:-http://zinder-query:9102}
+      # Testnet zinder native gRPC endpoint used by the broadcast
+      # plane, tip oracle, and confirmation oracle. The default is the
+      # `zinder-testnet-index` alias that zinder 1.0's own compose file
+      # (`deploy/docker-compose.yml`, testnet profile) registers on the
+      # shared `z3-testnet` network. Bring that stack up first, or
+      # override with another zinder 1.0 native endpoint, such as
+      # `https://testnet.wallet.zfnd.org`.
+      ZPAY_CHAIN_SOURCE_URL: ${ZPAY_CHAIN_SOURCE_URL:-http://zinder-testnet-index:9102}
       # zpay extracts signed PCZTs for `/x402/v2/verify` and `/x402/v2/settle`.
       # Sapling verification parameters must be available through the default
       # zcash_proofs location, just like zspend's local prover.
@@ -59,7 +60,7 @@ services:
     networks:
       - zcash-x402-demo
       # Joins the zinder-testnet stack's network so the in-network
-      # `zinder-query` alias resolves for ZPAY_CHAIN_SOURCE_URL.
+      # `zinder-testnet-index` alias resolves for ZPAY_CHAIN_SOURCE_URL.
       - z3-testnet
 
   # Phase 4 wallet runtime. Signs Zcash transactions under a bounded
@@ -99,9 +100,9 @@ services:
       # sealed seed. The bootstrap reads the chain tip from this endpoint when
       # ZSPEND_BIRTHDAY_HEIGHT is unset, then writes a single account anchored
       # at that height. Subsequent boots reuse the existing row and do not
-      # contact this endpoint. Defaults to the in-network `zinder-query` alias
+      # contact this endpoint. Defaults to the in-network `zinder-testnet-index` alias
       # on the `z3-testnet` network shared with zpay.
-      ZSPEND_CHAIN_SOURCE_URL: ${ZSPEND_CHAIN_SOURCE_URL:-http://zinder-query:9102}
+      ZSPEND_CHAIN_SOURCE_URL: ${ZSPEND_CHAIN_SOURCE_URL:-http://zinder-testnet-index:9102}
       # Optional overrides; see crates/zspend-runtime/src/main.rs.
       # ZSPEND_MAX_AMOUNT_ZAT: "100000000"
       ZSPEND_AUDIENCE: ${ZSPEND_AUDIENCE:-urn:zpay:zspend:local-dev}
@@ -129,7 +130,7 @@ services:
     networks:
       - zcash-x402-demo
       # Joins the zinder-testnet stack's network so the in-network
-      # `zinder-query` alias resolves for ZSPEND_CHAIN_SOURCE_URL
+      # `zinder-testnet-index` alias resolves for ZSPEND_CHAIN_SOURCE_URL
       # during the first-boot account bootstrap.
       - z3-testnet
 
@@ -143,7 +144,7 @@ networks:
   zcash-x402-demo:
     external: true
   # External: owned by the zinder-testnet stack. zpay joins it so the
-  # in-network `zinder-query` alias resolves for the native WalletQuery
+  # in-network `zinder-testnet-index` alias resolves for the native gRPC
   # endpoint.
   z3-testnet:
     external: true

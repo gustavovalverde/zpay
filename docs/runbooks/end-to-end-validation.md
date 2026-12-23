@@ -28,7 +28,7 @@ Run all commands from the zpay repository root unless a step says otherwise.
 
 Local services:
 
-- a Zcash testnet zinder endpoint is running.
+- a Zcash testnet zinder 1.0 endpoint is running.
 - zpay can reach that zinder endpoint from wherever zpay runs.
 - Sapling parameters exist at `${HOME}/.zcash-params`, or
   `ZCASH_PARAMS_HOST_DIR` points to them.
@@ -55,7 +55,7 @@ Confirm zinder is reachable:
 ```bash
 grpcurl -plaintext -d '{}' \
   "$ZINDER_GRPC_TARGET" \
-  zinder.v1.wallet.WalletQuery/ServerInfo \
+  zinder.v1.chain.ChainIndex/ServerInfo \
   | jq .
 ```
 
@@ -65,7 +65,7 @@ Choose a recent wallet birthday so the first sync is fast:
 LATEST_HEIGHT=$(
   grpcurl -plaintext -d '{}' \
     "$ZINDER_GRPC_TARGET" \
-    zinder.v1.wallet.WalletQuery/VisibleTipBlock \
+    zinder.v1.chain.ChainIndex/VisibleTipBlock \
     | jq -r '.visibleTipBlock.height'
 )
 
@@ -84,13 +84,13 @@ Set the chain URL to the endpoint zpay can reach from its own runtime. This may
 be different from the host URL used by `grpcurl` and `zpay-e2e`.
 
 ```bash
-export ZPAY_CHAIN_SOURCE_URL="${ZPAY_CHAIN_SOURCE_URL:-http://zinder-query:9102}"
+export ZPAY_CHAIN_SOURCE_URL="${ZPAY_CHAIN_SOURCE_URL:-http://zinder-testnet-index:9102}"
 ```
 
 Common values:
 
-- `http://zinder-query:9102` when zpay and zinder share a Docker network with
-  the `zinder-query` service alias.
+- `http://zinder-testnet-index:9102` when zpay and zinder share a Docker network with
+  the `zinder-testnet-index` service alias.
 - `http://host.docker.internal:19102` when zpay runs in Docker Desktop and
   zinder is exposed on the host.
 - `$ZINDER_GRPC_URL` when zpay runs directly on the host.
@@ -327,7 +327,7 @@ confirmed block. Check the faucet tx with:
 grpcurl -plaintext \
   -d "$(jq -n --arg txid "$TXID" '{transaction_id:$txid}')" \
   "$ZINDER_GRPC_TARGET" \
-  zinder.v1.wallet.WalletQuery.Transaction \
+  zinder.v1.chain.ChainIndex/Transaction \
   | jq .
 ```
 

@@ -71,7 +71,7 @@ The split:
 | Surface | What it authoritatively checks | What it trusts |
 | ------- | ------------------------------ | -------------- |
 | `/prepare` | Inputs parse, recipient address is non-empty, amount is non-zero, expiry height is non-zero | Merchant configuration in the accepts registry |
-| `/settle` | `raw_tx_hex` parses as a Zcash v5 transaction; its `expiry_height` equals the prepared row's | Wallet built the transaction from the URI zpay returned; recipient and amount binding is the wallet's job |
+| `/settle` | `raw_tx_hex` parses as a Zcash v5, v6, or v7 transaction; its `expiry_height` equals the prepared row's | Wallet built the transaction from the URI zpay returned; recipient and amount binding is the wallet's job |
 | `/verify` | ZIP-311 disclosure round-trips through the chain plane's verifier; returns the verdict and the disclosed public facts (`txid`, `payment_id`, `disclosed_value_zat`) | Sender constructed the disclosure with their spending key; caller pairs the verdict with their own knowledge of "is this txid one of my outputs" |
 
 The protocol memo layout stays 98 bytes (`tag | version |
@@ -209,6 +209,12 @@ Revisit only if a concrete consumer asks for the collapse.
 
 ## Revision history
 
+### 2026-12-23: The expiry gate also reads v7
+
+NU8 adds the v7 transaction format. The same reader parses it, so `/settle`
+compares the expiry height of a v7 transaction in the same way. Recipient,
+amount, and memo remain unchecked at settle.
+
 ### 2026-07-05: The expiry gate is transaction-version-agnostic across v5 and v6
 
 The `/settle` well-formedness gate parses the signed transaction bytes
@@ -220,8 +226,7 @@ on the version header it reads from the wire: a v5 transaction and a v6
 (NU6.3/Ironwood) transaction both carry the consensus branch id and the
 `expiry_height` in a shared header fragment, so the gate recovers the expiry
 height for either version without a version argument steering the parse.
-The Decision table's "Zcash v5 transaction" wording covers both: the gate
-is transaction-version-agnostic across v5 and v6, and the expiry-height
+The gate is transaction-version-agnostic across v5 and v6, and the expiry-height
 equality check is the same for either. Recipient, amount, and memo remain
 unchecked at settle, as the Decision holds.
 

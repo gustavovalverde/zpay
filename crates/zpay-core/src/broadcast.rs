@@ -68,11 +68,14 @@ impl BroadcastOutcome {
     }
 
     /// Maps a [`zally_chain::SubmitOutcome`] into the settlement-side
-    /// projection. zally's `Queued` variant (broadcast accepted but not yet
-    /// in the chain's mempool snapshot) folds into `Accepted` because both
-    /// represent a successful handoff from zpay's perspective; the
-    /// confirmation oracle is the authoritative source for "actually on
-    /// chain" via [`Self::is_success`] and the subsequent watch.
+    /// projection.
+    ///
+    /// `Queued` means a node holds the transaction but has not verified it, so
+    /// it is not evidence of acceptance. It still folds into `Accepted`: the
+    /// transaction can be mined, and a failure-kind row would stop zpay from
+    /// watching it and invite the payer to pay twice. If the node drops the
+    /// transaction, the payment stays `broadcast` until its expiry height
+    /// passes and then reports `expired`. Only a mined status is payment.
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "zally_chain::SubmitOutcome is non_exhaustive; unknown variants fall through to Unknown so a future zally variant does not silently coerce to a success."
@@ -153,7 +156,7 @@ mod tests {
     }
 
     #[test]
-    fn submit_outcome_queued_maps_to_accepted_for_persistence() {
+    fn submit_outcome_queued_stays_watched_as_accepted() {
         let mapped = BroadcastOutcome::from_submit_outcome(SubmitOutcome::Queued {
             tx_id: fixture_txid(),
         });

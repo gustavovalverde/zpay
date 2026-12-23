@@ -507,7 +507,7 @@ mod tests {
         )?;
 
         assert_eq!(proof.split('.').count(), 3);
-        assert!(!dpop_key.jkt().is_empty());
+        assert_ne!(dpop_key.jkt(), "");
         Ok(())
     }
 }

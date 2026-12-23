@@ -89,6 +89,43 @@ A `production` operational posture additionally refuses to start without
 JWKS (`ZSPEND_JWKS_FILE`). The age-file seal is the dev posture; a KMS or HSM
 sealing reports `hsm`/`kms` and needs no override.
 
+## Before you upgrade
+
+A new zspend version can migrate the wallet database on its first start. An
+earlier version cannot use a migrated database, so the backup below is the only
+way back. Read the [changelog](../../CHANGELOG.md) to see whether a version
+migrates it.
+
+1. Stop zspend.
+2. Copy the whole wallet volume. With Compose:
+
+   ```bash
+   docker compose stop zspend
+   (umask 077 && docker compose cp zspend:/var/lib/zspend ./zspend-backup)
+   ```
+
+3. Store the copy as securely as the mnemonic. It holds the sealed seed and the
+   identity that opens it, so anyone who has it can spend the funds.
+4. Start the new version, and check that `/readyz` reports a fresh wallet sync.
+
+The demo gateway and the end-to-end harness keep wallets of their own, and a new
+version migrates those databases too. Stop the program and copy the whole
+directory before its first start:
+
+| Program | Wallet directory |
+| --- | --- |
+| `zpay-demo` | `ZPAY_DEMO_WALLET_DIR`: `/var/lib/zpay-demo/wallet` in the container image, `.tmp/zpay-demo/wallet` by default elsewhere. It never shows its mnemonic, so this directory is the only copy of its seed. |
+| `zpay-e2e` | The directory you pass as `--wallet-dir` or `ZPAY_E2E_WALLET_DIR`. |
+
+`zpay-runtime` has no wallet, but a new version can upgrade its store. Stop zpay
+and [back up the store](railway-deploy.md#before-you-deploy-an-upgrade) too.
+
+To go back, stop zspend, restore the whole copy to the volume, and start the
+earlier version. The restored wallet does not know about payments it signed after
+the backup. It learns about them when it syncs the blocks that contain them.
+The restored single-use ledger also forgets the access tokens used since the
+backup, so revoke them, or wait until they expire, before you accept requests.
+
 ## Losing the volume or the identity
 
 The sealed seed only decrypts with its age identity sidecar, and both live on

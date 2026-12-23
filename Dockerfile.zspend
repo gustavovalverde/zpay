@@ -19,7 +19,7 @@ ARG APP_USER=zspend
 ARG APP_HOME=/app
 
 # --- Stage 1: Builder ---
-FROM rust:1.95-trixie AS builder
+FROM rust:1.100-trixie AS builder
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 ARG APP_HOME
@@ -50,7 +50,7 @@ RUN cargo build --locked --release --bin zspend-runtime && \
     cp ${APP_HOME}/target/release/zspend-runtime ${APP_HOME}/zspend-runtime
 
 # --- Stage 2: Runtime ---
-# Trixie-slim matches the rust:1.95-trixie builder so the binary's
+# Trixie-slim matches the rust:1.100-trixie builder so the binary's
 # glibc + libstdc++ symbol requirements are satisfied.
 FROM debian:trixie-slim AS runtime
 

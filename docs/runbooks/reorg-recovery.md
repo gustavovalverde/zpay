@@ -26,8 +26,9 @@ A 60-second confirmation poll backstops the subscription. When it re-checks a
 row that was mined and the chain plane now reports the transaction as
 not-found, on a conflicting chain, or back in the mempool, it downgrades the
 same way and increments `zpay_reorg_downgrades_total{source="poll"}`. The
-subscription also runs a full reconciliation sweep on startup and after any
-resume-cursor expiry, so a reorg that happened while zpay was disconnected is
+subscription also runs a full reconciliation sweep on startup and whenever
+zinder refuses its resume cursor (expired, undecodable, or issued by a store
+the operator has since replaced), so a reorg that happened while zpay was disconnected is
 caught on reconnect.
 
 ### SSE corrections
@@ -66,8 +67,7 @@ bounded reverted range, and its store may be inconsistent. This is a
 chain-plane recovery, not a zpay one:
 
 1. Follow zinder's own store-reset runbook: wipe the zinder store and resync
-   against Zebra. A store written below artifact schema 20 must be wiped and
-   resynced regardless (see
+   against Zebra. A store written by zinder 0.x must be rebuilt regardless (see
    [upstream-platform-binding.md](../architecture/upstream-platform-binding.md)).
 2. zpay needs no reset. Once zinder is resynced and reachable, the startup
    reconciliation sweep and the 60-second poll re-derive every unsettled row's

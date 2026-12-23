@@ -75,8 +75,8 @@ Downgrades fire from two independent sources, each labeled on the
   (`crates/zpay-runtime/src/chain_events.rs`) consumes `ChainReorged`
   envelopes, reads the reverted block range, and downgrades every ledger row
   whose mined height falls inside it (`downgrade_reorged_range`). The task
-  runs a full reconciliation sweep on startup and again on every resume
-  cursor expiry.
+  runs a full reconciliation sweep on startup and again whenever zinder
+  refuses its resume cursor.
 - **`poll`.** The 60-second confirmation poll downgrades a row the oracle
   reports as `NotFound`, `ConflictingChain`, or back in the mempool after
   having been mined (`downgrade_on_reorg`).

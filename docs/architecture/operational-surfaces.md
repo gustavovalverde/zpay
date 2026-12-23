@@ -267,7 +267,7 @@ Configuration:
 | `ZPAY_DEMO_ZPAY_OPS_URL` | `http://127.0.0.1:9295` | zpay ops listener for readiness. |
 | `ZPAY_DEMO_ZSPEND_URL` | `http://127.0.0.1:8090` | zspend listener used by the gateway. |
 | `ZPAY_DEMO_ZSPEND_PUBLIC_URL` | `ZPAY_DEMO_ZSPEND_URL` | URL encoded into zspend DPoP proofs. |
-| `ZPAY_DEMO_ZINDER_URL` | `http://127.0.0.1:19102` | zinder native WalletQuery endpoint for the demo wallet. |
+| `ZPAY_DEMO_ZINDER_URL` | `http://127.0.0.1:19102` | zinder native gRPC endpoint for the demo wallet. |
 | `ZPAY_DEMO_WALLET_DIR` | `.tmp/zpay-demo/wallet` | Local wallet seed and storage directory. |
 | `ZPAY_DEMO_BIRTHDAY_HEIGHT` | zinder visible tip minus 500 blocks | Optional demo wallet birthday override. Leave unset for fresh demo wallets. |
 | `ZPAY_DEMO_PAYEE_ID` | `aether-demo` | zpay payee used for prepare. |
@@ -353,5 +353,7 @@ too low. The operator procedure lives in
   or an expired status, and the agent re-prepares. Idempotency keys protect
   against double-spend on the retry.
 - libSQL is the only persistent state. Losing the database loses the
-  prepared-tx cache (recoverable: agents re-prepare) and the settlement
-  ledger (requires reconciliation against zinder). Operators back up libSQL.
+  prepared-tx cache (recoverable: agents re-prepare), the settlement
+  ledger (requires reconciliation against zinder), and the record of used
+  transactions. Without that record, a transaction that already paid can settle
+  once more. Operators back up libSQL.

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use zinder_client::{
-    ChainEvent, ChainEventCursor, ChainEventEnvelope, ChainEventStream, EndpointBackedIndex,
+    ChainEvent, ChainEventCursor, ChainEventEnvelope, ChainEventStream, ChainIndex, ErrorReason,
     EventStreamStart, IndexerError, RemoteChainIndex,
 };
 use zpay_core::chain_status::ChainStatusCache;
@@ -386,14 +386,21 @@ impl LoopSink for RuntimeSink {
     }
 }
 
-/// Classify an error as a resume-cursor expiry or invalidation.
+/// Classify an error as the server refusing the resume cursor.
 ///
-/// zinder maps an expired chain-event cursor to `FailedPrecondition` and
-/// an undecodable cursor to `InvalidRequest`; either means the resume
-/// point is gone and a full sweep must re-anchor the subscription.
+/// The cursor expired, does not decode on this server, or belongs to a store
+/// the operator has since replaced. The resume point is gone in every case, so
+/// a full sweep must re-anchor the subscription. Every other error leaves the
+/// cursor usable and takes the backoff path.
 fn is_cursor_error(err: &IndexerError) -> bool {
-    matches!(err, IndexerError::FailedPrecondition { .. })
-        || matches!(err, IndexerError::InvalidRequest { reason } if reason.contains("cursor"))
+    matches!(
+        err.reason(),
+        Some(
+            ErrorReason::ChainEventCursorExpired
+                | ErrorReason::ChainEventCursorInvalid
+                | ErrorReason::StoreReplaced
+        )
+    )
 }
 
 fn grow(backoff: Duration) -> Duration {
@@ -404,7 +411,7 @@ fn grow(backoff: Duration) -> Duration {
 mod tests {
     use super::{
         Delivery, EventSource, EventStream, LoopSink, Resume, RuntimeSink, StreamItem,
-        SubscribeOutcome, run_loop,
+        SubscribeOutcome, is_cursor_error, run_loop,
     };
     use crate::zinder_oracle::ZinderConfirmationOracle;
     use crate::{AnyPreparedTxStore, AnySettlementLedgerStore, PaymentEventHub};
@@ -412,9 +419,50 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Arc;
     use std::time::Duration;
+    use zinder_client::{ChainEventCursorRecovery, ErrorReason, IndexerError, RetryPolicy};
     use zpay_core::chain_status::ChainStatusCache;
     use zpay_core::prepare::PreparedTxCache;
     use zpay_core::status::SettlementLedger;
+
+    #[test]
+    fn refused_resume_cursors_reanchor_the_subscription() {
+        let refusals = [
+            IndexerError::ChainEventCursorExpired {
+                recovery: ChainEventCursorRecovery::EarliestRetained,
+            },
+            IndexerError::StoreReplaced {
+                reason: "cursor belongs to another store".to_owned(),
+            },
+            IndexerError::RemoteFailure {
+                reason: ErrorReason::ChainEventCursorInvalid,
+                message: "cursor does not parse".to_owned(),
+                retry_policy: RetryPolicy::ClientError,
+            },
+        ];
+        for refusal in refusals {
+            assert!(is_cursor_error(&refusal), "{refusal} must re-anchor");
+        }
+    }
+
+    #[test]
+    fn failures_that_keep_the_cursor_usable_back_off() {
+        let failures = [
+            IndexerError::ServiceUnavailable {
+                reason: "connection reset".to_owned(),
+            },
+            IndexerError::FailedPrecondition {
+                reason: "server refuses retries".to_owned(),
+            },
+            IndexerError::ReorgWindowExceeded {
+                replacement_depth_blocks: None,
+                reorg_window_blocks: None,
+                covered_depth_blocks: None,
+            },
+        ];
+        for failure in failures {
+            assert!(!is_cursor_error(&failure), "{failure} must back off");
+        }
+    }
 
     /// One scripted subscription attempt handed to the loop in order.
     enum Attempt {

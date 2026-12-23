@@ -17,7 +17,7 @@ resolver = "3"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/gustavovalverde/zpay"
-rust-version = "1.95"
+rust-version = "1.100"
 version = "0.1.0"
 
 [workspace.dependencies]
@@ -33,6 +33,7 @@ hmac = "0.12.1"
 http = "1.3.2"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
+incrementalmerkletree = "0.9.2"
 jsonwebtoken = { version = "9.3.1", default-features = false }
 libsql = { version = "0.9.30", default-features = false, features = ["core", "replication", "remote", "tls"] }
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa", "std", "pem"] }
@@ -59,15 +60,15 @@ url = "2.5.8"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "json", "smallvec", "std", "tracing-log"] }
 ulid = "1.2.1"
 utoipa = { version = "5.4.0", features = ["axum_extras", "chrono"] }
-pczt = { version = "=0.10.0", features = ["orchard", "sapling", "transparent", "tx-extractor"] }
-orchard = "=0.16.0"
-sapling = { package = "sapling-crypto", version = "0.9" }
-zcash_keys = { version = "=0.17.0", features = ["orchard", "sapling", "transparent-inputs"] }
-zcash_address = "=0.14.0"
-zcash-payment-disclosure = { git = "https://github.com/gustavovalverde/zally", rev = "2e4ad39b23ec8403075ea51d0f7b6f2e4b52053f" }
-zcash_proofs = "=0.31.0"
-zcash_protocol = "=0.11.0"
-zcash_primitives = "=0.31.0"
+pczt = { version = "=0.11.0", features = ["orchard", "sapling", "transparent", "tx-extractor"] }
+orchard = "=0.17.0"
+sapling = { package = "sapling-crypto", version = "0.10" }
+zcash_keys = { version = "=0.18.1", features = ["orchard", "sapling", "transparent-inputs"] }
+zcash_address = "=0.15.1"
+zcash-payment-disclosure = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zcash_proofs = "=0.32.0"
+zcash_protocol = "=0.12.1"
+zcash_primitives = "=0.32.1"
 zip32 = "0.3"
 
 # Internal crates: pinned by version and path so downstream consumers can vendor
@@ -87,14 +88,14 @@ zspend-runtime = { version = "0.1.0", path = "crates/zspend-runtime" }
 # has no access to the sibling directory on disk) and `cargo` clones resolve
 # from the same source as local dev. Bump `rev` when promoting an upstream
 # change into zpay.
-zally-chain = { git = "https://github.com/gustavovalverde/zally", rev = "2e4ad39b23ec8403075ea51d0f7b6f2e4b52053f", features = ["zinder"] }
-zally-core = { git = "https://github.com/gustavovalverde/zally", rev = "2e4ad39b23ec8403075ea51d0f7b6f2e4b52053f" }
-zally-keys = { git = "https://github.com/gustavovalverde/zally", rev = "2e4ad39b23ec8403075ea51d0f7b6f2e4b52053f" }
-zally-pczt = { git = "https://github.com/gustavovalverde/zally", rev = "2e4ad39b23ec8403075ea51d0f7b6f2e4b52053f" }
-zally-storage = { git = "https://github.com/gustavovalverde/zally", rev = "2e4ad39b23ec8403075ea51d0f7b6f2e4b52053f" }
-zally-testkit = { git = "https://github.com/gustavovalverde/zally", rev = "2e4ad39b23ec8403075ea51d0f7b6f2e4b52053f" }
-zally-wallet = { git = "https://github.com/gustavovalverde/zally", rev = "2e4ad39b23ec8403075ea51d0f7b6f2e4b52053f", features = ["zinder"] }
-zinder-client = { version = "0.10.0", default-features = false, features = ["remote"] }
+zally-chain = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3", features = ["zinder"] }
+zally-core = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zally-keys = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zally-pczt = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zally-storage = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zally-testkit = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3" }
+zally-wallet = { git = "https://github.com/gustavovalverde/zally", rev = "39a1bfed13a54b9bad952653e6328aeeea04f1e3", features = ["zinder"] }
+zinder-client = { version = "=1.0.0-beta.1", default-features = false, features = ["remote"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -133,5 +134,22 @@ redundant_pub_crate = "allow"
 todo = "deny"
 unimplemented = "deny"
 undocumented_unsafe_blocks = "deny"
+unused_async_trait_impl = "allow"
 unwrap_used = "deny"
 wildcard_enum_match_arm = "deny"
+
+# Payment tests build real proofs, which take minutes when these crates are not optimized.
+[profile.dev.package]
+bellman.opt-level = 3
+blake2b_simd.opt-level = 3
+bls12_381.opt-level = 3
+ff.opt-level = 3
+group.opt-level = 3
+halo2_gadgets.opt-level = 3
+halo2_poseidon.opt-level = 3
+halo2_proofs.opt-level = 3
+jubjub.opt-level = 3
+orchard.opt-level = 3
+pasta_curves.opt-level = 3
+sapling-crypto.opt-level = 3
+sinsemilla.opt-level = 3

@@ -42,7 +42,11 @@ zcash_protocol.workspace = true
 
 [dev-dependencies]
 parking_lot.workspace = true
+rand = "0.10"
+secp256k1 = "0.33"
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 toml.workspace = true
+transparent = { package = "zcash_transparent", version = "=0.13.1", features = ["transparent-inputs"] }
+zcash_primitives = { workspace = true, features = ["transparent-inputs"] }
 zip32.workspace = true

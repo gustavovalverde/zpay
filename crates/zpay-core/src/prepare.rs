@@ -25,7 +25,7 @@
 //! resource hash.
 //!
 //! Expiry math is oracle-driven: `propose` calls a [`ChainTipOracle`] and
-//! adds [`DEFAULT_EXPIRY_DELTA_BLOCKS`] (or the matched entry's per-payee
+//! adds [`default_expiry_delta_blocks`] (or the matched entry's per-payee
 //! override) to derive the prepared row's `expiry_height`. This eliminates
 //! the prior contract where callers had to pre-compute and hand in a height
 //! that had to match the wallet's signed transaction.
@@ -34,6 +34,7 @@ use std::future::Future;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use zcash_protocol::consensus::{BlockHeight, BranchId, default_tx_expiry_delta};
 
 use crate::accepts::PayeeRegistry;
 use crate::binding::compose_binding_memo;
@@ -53,17 +54,23 @@ use std::collections::HashMap;
 /// registry's `max_validity_seconds` field.
 pub const DEFAULT_VALIDITY_SECONDS: u64 = 300;
 
-/// Default delta (in blocks) added to the chain-tip oracle's report
-/// when deriving a prepared row's `expiry_height`.
+/// Default number of blocks between the chain tip and a prepared row's
+/// `expiry_height`.
 ///
-/// Mirrors `zcash_client_backend::wallet::DEFAULT_TX_EXPIRY_DELTA`
-/// (40 blocks): wallets target `tip + 40` for signed transactions, so
-/// the prepared row uses the same delta to keep settle's exact-match
-/// gate from rejecting a wallet that synced against a slightly earlier
-/// tip than zpay did. Per-payee overrides apply via [`AcceptsEntry::expiry_delta_blocks`].
+/// Uses the default that ZIP 203 and ZIP 218 set for the network upgrade in force
+/// at the next block: 40 blocks before NU7 and 120 blocks from NU7, about 50
+/// minutes at either block spacing. Per-payee overrides apply via
+/// [`AcceptsEntry::expiry_delta_blocks`].
 ///
 /// [`AcceptsEntry::expiry_delta_blocks`]: crate::accepts::AcceptsEntry::expiry_delta_blocks
-pub const DEFAULT_EXPIRY_DELTA_BLOCKS: u32 = 40;
+#[must_use]
+pub fn default_expiry_delta_blocks(network: PaymentNetwork, tip_height: u32) -> u32 {
+    let next_height = BlockHeight::from_u32(tip_height.saturating_add(1));
+    default_tx_expiry_delta(BranchId::for_height(
+        &network.to_zally().to_parameters(),
+        next_height,
+    ))
+}
 
 /// Length of the protocol-defined memo prefix in bytes when an evidence
 /// pack is bound to the payment.
@@ -463,13 +470,12 @@ where
         });
     };
 
-    // Chain-tip-driven expiry. The wallet builds its signed tx against
-    // (tip + DEFAULT_TX_EXPIRY_DELTA); the prepared row uses the same
-    // math so the settle-time exact-match gate accepts it.
+    // `/settle` requires this exact height, so the wallet must sign for the
+    // returned `expiry_height`, not for a default it derives from its own tip.
     let tip_height = tip_oracle.current_tip(request.network).await?;
     let delta = entry
         .expiry_delta_blocks
-        .unwrap_or(DEFAULT_EXPIRY_DELTA_BLOCKS);
+        .unwrap_or_else(|| default_expiry_delta_blocks(request.network, tip_height));
     let expiry_height = tip_height.saturating_add(delta);
     if expiry_height == 0 {
         return Err(PrepareError::ExpiryHeightInvalid);
@@ -668,8 +674,8 @@ mod tests {
         fixture_registry, registry_with, valid_request,
     };
     use super::{
-        DEFAULT_EXPIRY_DELTA_BLOCKS, PROTOCOL_MEMO_BYTE_COUNT_NO_EVIDENCE, PrepareError,
-        PreparedTxCache, PreparedTxStore, format_zec_from_zat, propose,
+        PROTOCOL_MEMO_BYTE_COUNT_NO_EVIDENCE, PrepareError, PreparedTxCache, PreparedTxStore,
+        format_zec_from_zat, propose,
     };
     use crate::tip::{ChainTipOracle, TipError};
     use crate::types::{PayeeId, PaymentNetwork, Zatoshis};
@@ -693,8 +699,7 @@ mod tests {
             preparation.memo_bytes.len(),
             PROTOCOL_MEMO_BYTE_COUNT_NO_EVIDENCE,
         );
-        let expected_expiry = FIXTURE_TIP_HEIGHT.saturating_add(DEFAULT_EXPIRY_DELTA_BLOCKS);
-        assert_eq!(preparation.expiry_height, expected_expiry);
+        assert_eq!(preparation.expiry_height, FIXTURE_TIP_HEIGHT + 40);
         assert_eq!(preparation.amount_zat, Zatoshis(50_000));
         assert!(
             preparation
@@ -759,6 +764,30 @@ mod tests {
                 .map_err(|_| "entry_count failed")?,
             0
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn default_expiry_keeps_a_fifty_minute_window_after_the_block_spacing_change()
+    -> Result<(), PrepareError> {
+        // NU7 activates at 4,465,026 and NU8 at 4,726,000. The delta follows the
+        // upgrade of the next block, which is the first that can mine the payment.
+        for (tip_height, expected_delta_blocks) in
+            [(4_465_024, 40), (4_465_025, 120), (4_730_000, 120)]
+        {
+            let preparation = propose(
+                valid_request(),
+                FIXTURE_JKT.to_owned(),
+                &PreparedTxCache::new(),
+                &fixture_registry(),
+                &FixedTipOracle::new(tip_height),
+            )
+            .await?;
+            assert_eq!(
+                preparation.expiry_height,
+                tip_height + expected_delta_blocks
+            );
+        }
         Ok(())
     }
 

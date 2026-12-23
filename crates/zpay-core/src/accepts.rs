@@ -39,7 +39,7 @@ pub struct AcceptsEntry {
     /// Lifetime of a preparation against this entry, in seconds.
     pub max_validity_seconds: u64,
     /// Optional per-entry override for the `tip + delta` expiry math.
-    /// When `None`, [`crate::prepare::DEFAULT_EXPIRY_DELTA_BLOCKS`] applies.
+    /// When `None`, [`crate::prepare::default_expiry_delta_blocks`] applies.
     #[serde(default)]
     pub expiry_delta_blocks: Option<u32>,
     /// Whether the merchant expects a verify-oracle pass on prepared

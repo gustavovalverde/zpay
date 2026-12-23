@@ -36,7 +36,7 @@ use zpay_core::oracle::{ConfirmationOracle, ConfirmationOutcome};
 use zpay_core::prepare::{PreparedTxCache, PreparedTxEntry, PreparedTxStore};
 use zpay_core::status::{
     DEFAULT_FINALITY_DEPTH, SettlementLedger, SettlementLedgerEntry, SettlementLedgerStore,
-    SuccessKindRow, lookup_payment_status,
+    SuccessKindRow, TransactionClaim, lookup_payment_status,
 };
 use zpay_core::store::StoreError;
 use zpay_core::types::{PayeeId, PaymentId};
@@ -512,6 +512,30 @@ impl SettlementLedgerStore for AnySettlementLedgerStore {
                     )
                     .await
             }
+        }
+    }
+
+    async fn claim_transaction(&self, claim: TransactionClaim) -> Result<bool, StoreError> {
+        match self {
+            Self::Memory(inner) => inner.claim_transaction(claim).await,
+            Self::Libsql(inner) => inner.claim_transaction(claim).await,
+        }
+    }
+
+    async fn find_transaction_claim(
+        &self,
+        transaction_id: &str,
+    ) -> Result<Option<TransactionClaim>, StoreError> {
+        match self {
+            Self::Memory(inner) => inner.find_transaction_claim(transaction_id).await,
+            Self::Libsql(inner) => inner.find_transaction_claim(transaction_id).await,
+        }
+    }
+
+    async fn credit_unidentified_claim(&self, transaction_id: &str) -> Result<bool, StoreError> {
+        match self {
+            Self::Memory(inner) => inner.credit_unidentified_claim(transaction_id).await,
+            Self::Libsql(inner) => inner.credit_unidentified_claim(transaction_id).await,
         }
     }
 }
@@ -1100,7 +1124,7 @@ enum AnySubmitter {
     /// to `SettleError::ChainUnavailable` and the wire layer surfaces as 502.
     Rejecting(zally_core::Network),
     /// Production submitter backed by zinder's
-    /// `WalletQuery.BroadcastTransaction`. Boxed because the underlying
+    /// `ChainIndex.BroadcastTransaction`. Boxed because the underlying
     /// `RemoteChainIndex` carries a tonic `Endpoint` of several hundred
     /// bytes, while the `Rejecting` variant is unit-sized; clippy's
     /// `large_enum_variant` rule prefers indirection.
@@ -1139,7 +1163,7 @@ enum AnyTransactionFetcher {
     /// call returns `FetchError::Unavailable`, which the local verifier
     /// surfaces as `chain_presence: "oracle_unavailable"` on the wire.
     Rejecting(RejectingTransactionFetcher),
-    /// Production fetcher backed by zinder's explorer plane.
+    /// Production fetcher backed by zinder's `ChainIndex`.
     ///
     /// Boxed because the underlying tonic `Endpoint` is several hundred
     /// bytes, while the `Rejecting` variant is unit-sized; clippy's
@@ -1627,14 +1651,13 @@ impl ResolvedConfig {
                 .is_ok_and(|raw| parse_truthy(&raw));
         let cors_allowlist = std::env::var("ZPAY_SERVER__CORS__ALLOWLIST")
             .ok()
-            .map(|raw| {
+            .map_or_default(|raw| {
                 raw.split(',')
                     .map(str::trim)
                     .filter(|origin| !origin.is_empty())
                     .map(str::to_owned)
                     .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+            });
 
         Ok(Self {
             app_bind_addr,

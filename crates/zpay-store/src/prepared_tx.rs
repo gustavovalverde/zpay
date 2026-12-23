@@ -263,7 +263,7 @@ fn row_to_prepared_tx_entry(row: &libsql::Row) -> Result<PreparedTxEntry, StoreE
     })
 }
 
-fn network_to_sql(network: PaymentNetwork) -> &'static str {
+pub(crate) fn network_to_sql(network: PaymentNetwork) -> &'static str {
     match network {
         PaymentNetwork::Mainnet => "mainnet",
         PaymentNetwork::Testnet => "testnet",
@@ -276,7 +276,7 @@ fn network_to_sql(network: PaymentNetwork) -> &'static str {
     }
 }
 
-fn sql_to_network(raw: &str) -> Result<PaymentNetwork, StoreError> {
+pub(crate) fn sql_to_network(raw: &str) -> Result<PaymentNetwork, StoreError> {
     match raw {
         "mainnet" => Ok(PaymentNetwork::Mainnet),
         "testnet" => Ok(PaymentNetwork::Testnet),

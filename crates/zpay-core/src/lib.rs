@@ -22,6 +22,7 @@ pub mod capability;
 pub mod chain_status;
 pub mod disclosure_fetcher;
 pub mod oracle;
+mod pczt_payment;
 pub mod prepare;
 pub mod settle;
 pub mod status;

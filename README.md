@@ -81,11 +81,11 @@ and disclosure-message postures.
 ## Quick start
 
 Compose brings up two containers, zpay and the zspend wallet runtime. Chain
-access comes from a [zinder](https://github.com/gustavovalverde/zinder)
-wallet-serving stack you run separately: the compose file reaches its native
-WalletQuery service as `http://zinder-query:9102` over a shared Docker network,
-and `ZPAY_CHAIN_SOURCE_URL` overrides
-the address. Both networks in the file are `external: true` and belong
+access comes from a [zinder](https://github.com/ZcashFoundation/zinder)
+1.0 stack you run separately: the compose file reaches its native gRPC
+endpoint as `http://zinder-testnet-index:9102` over a shared Docker network,
+and `ZPAY_CHAIN_SOURCE_URL` overrides the address. zinder 0.x servers are not
+supported. Both networks in the file are `external: true` and belong
 to whichever stack creates them first; for standalone use, comment out
 the `networks:` blocks as the file's header describes.
 
@@ -170,7 +170,7 @@ Zcash `exact` binding. The binding is `x402-zcash-exact-v1`:
 Unified Address `payTo`, and `payload.format: "pczt-v2-extractable"`.
 `/x402/v2/verify` parses and verifies the signed PCZT (Partially
 Created Zcash Transaction, Zcash's analogue of a PSBT) payment
-effects;
+effects: the outputs must commit to `payTo` and the exact amount;
 `/x402/v2/settle` extracts and broadcasts the same PCZT.
 
 PCZT extraction loads Sapling verifying parameters from the platform
@@ -178,7 +178,9 @@ default ZcashParams directory; container stacks mount
 `${ZCASH_PARAMS_HOST_DIR:-${HOME}/.zcash-params}` into the
 zpay runtime for that reason. Requests derived from `/zpay/v1/prepare`
 may include `extra.zpayPaymentId`; when present, `/x402/v2/settle`
-records the broadcast outcome against that lifecycle row. See
+records the broadcast outcome against that lifecycle row. One
+transaction settles one payment: a merchant that needs safe retries
+sends a new `zpayPaymentId` for each purchase. See
 [ADR-0010](docs/adrs/0010-x402-public-boundary.md) and
 [ADR-0011](docs/adrs/0011-zcash-x402-exact-binding.md).
 
@@ -200,8 +202,8 @@ The zpay Zcash lifecycle surface is product-owned and used by the demo,
 proof signed by the caller's ES256 key; the key's thumbprint (`jkt`)
 is the caller's stable identity. Idempotency is scoped by
 `(jkt, idempotency_key)`, so two callers sharing an `Idempotency-Key`
-header receive distinct payment IDs. A second `/settle` from a different
-jkt returns `dpop_mismatch` 403.
+header receive distinct payment IDs. A `/settle` for an unsettled
+payment from a different jkt returns `dpop_mismatch` 403.
 
 Requests are rate limited per DPoP key on authenticated routes and per
 client IP elsewhere (`ZPAY_RATE_LIMIT__PER_JKT_PER_MINUTE`, default 120;
@@ -267,7 +269,7 @@ Across the two planes, the agent obtains a signed payload from zspend's
 `/v1/payments/sign`, then hands that payload to zpay's `/settle` for
 broadcast.
 
-zpay calls [zinder](https://github.com/gustavovalverde/zinder) over gRPC
+zpay calls [zinder](https://github.com/ZcashFoundation/zinder) over gRPC
 for broadcast, chain-tip reads, and the transaction fetch the verify path
 needs. It depends on neither zinder's HTTP surface nor the chain
 directly; the only public HTTP in this loop is zpay's own.
@@ -282,7 +284,7 @@ zpay/
   docker-compose.yml        local dev: zpay + zspend with the dev-only
                               payee bypass
   railway.<service>.toml    per-service Railway deploy configs (zpay, zspend, zpay-demo)
-  rust-toolchain.toml       1.95
+  rust-toolchain.toml       1.100
   crates/
     zpay-core/              types, lifecycle, traits, ZIP-302 binding,
                               ZIP-311 verifier
@@ -377,17 +379,15 @@ zpay sits next to two sibling projects in the Zcash agent stack:
 - [zally](https://github.com/gustavovalverde/zally) is the wallet
   library; relying parties typically run zally to sign the transaction
   the facilitator hands back as a ZIP-321 URI.
-- [zinder](https://github.com/gustavovalverde/zinder) is the chain
+- [zinder](https://github.com/ZcashFoundation/zinder) is the chain
   index; zpay reads chain tip, fetches transactions, and broadcasts
   through its gRPC surface.
 
 zally is pinned by git rev and zinder-client by released version in
-`Cargo.toml`; bump the pin to promote upstream changes into zpay. The pinned line tracks Ironwood,
-the NU6.3 network upgrade: Zebra is the only full validator past
-activation, `/settle` parses both current transaction formats (v5 and
-v6), and zinder stores below artifact schema 20 must be wiped and
-resynced. See
-[upstream platform binding](docs/architecture/upstream-platform-binding.md).
+`Cargo.toml`; bump the pin to promote upstream changes into zpay. zpay
+supports network upgrades through NU8 and requires a zinder 1.0 server.
+Some Sapling and post-quantum addresses cannot be paid after NU8; see
+[network upgrade support](docs/architecture/upstream-platform-binding.md#network-upgrade-support).
 
 ## License
 

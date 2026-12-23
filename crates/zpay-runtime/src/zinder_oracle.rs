@@ -12,7 +12,8 @@ use zinder_client::{ChainIndex, IndexerError, RemoteChainIndex, TransactionId, T
 use zpay_core::chain_status::ChainStatusView;
 use zpay_core::oracle::{ConfirmationOracle, ConfirmationOutcome, OracleError};
 
-/// Production confirmation oracle backed by zinder's `WalletQuery.Transaction`.
+/// Production confirmation oracle backed by zinder's status-only transaction
+/// lookup, which needs no stored transaction body.
 pub(crate) struct ZinderConfirmationOracle {
     chain: RemoteChainIndex,
 }
@@ -31,7 +32,7 @@ impl ConfirmationOracle for ZinderConfirmationOracle {
         let transaction_id = decode_rpc_transaction_id(transaction_id_hex)?;
         let status = self
             .chain
-            .transaction_by_id(transaction_id, None)
+            .transaction_status(transaction_id, None)
             .await
             .map_err(|err| map_indexer_error(&err))?;
         match status {

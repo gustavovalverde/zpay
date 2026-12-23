@@ -75,6 +75,9 @@ column and invariant):
   Duplicate rows to carry a transaction ID and no upstream message; failure
   rows carry an upstream message and no transaction ID. Rows are mutated by
   the confirmation and reorg paths as chain state changes.
+- `transaction_claim (transaction_id TEXT PRIMARY KEY, network TEXT, payment_id
+  TEXT, pay_to TEXT, claimed_at_unix_seconds INTEGER NOT NULL, is_credited
+  INTEGER NOT NULL)`. The one payment each transaction may pay for. Rows are never deleted.
 - `bearer_key_hash (key_hash BLOB PRIMARY KEY, label TEXT,
   created_at_unix_seconds INTEGER, revoked_at_unix_seconds INTEGER)`
 
@@ -340,3 +343,22 @@ schema-v3 database containing an outcome that violates this contract fails
 startup with `StoreError::SchemaInvariantViolation`; the runner does not
 synthesize a transaction ID, rewrite the outcome, or delete the row. Once
 version 4 is installed, the SQL check rejects invalid inserts and updates.
+
+### 2026-12-23: Schema version 5 limits each transaction to one payment
+
+Migration `0005_transaction_claim.sql` adds `transaction_claim`. A settle attempt
+inserts the transaction ID before it broadcasts, and the primary key decides
+between concurrent attempts.
+[ADR-0011](0011-zcash-x402-exact-binding.md#one-transaction-pays-for-one-payment)
+states the rule.
+
+`payment_id` is null for an x402 request without `zpayPaymentId`. For those rows,
+`is_credited` records that one request succeeded.
+
+The migration creates a claim for each transaction in `settlement_ledger`. If a
+transaction settled several payments, the earliest one keeps it. The ledger rows
+do not change. `network` and `pay_to` are null for these claims, because the
+ledger recorded neither. The ledger never held x402 payments without
+`zpayPaymentId`, so their transactions have no claim after the upgrade.
+
+An earlier zpay refuses to start on a version 5 database.

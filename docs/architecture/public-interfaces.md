@@ -81,7 +81,7 @@ endpoints verify, extract, and broadcast `pczt-v2-extractable` PCZT
 authorizations. When `PaymentRequirements.extra.zpayPaymentId` is present,
 `settle` also records the broadcast outcome against that prepared lifecycle row
 after proving the row's amount, recipient, network, and expiry match the PCZT
-requirements. See
+requirements. One transaction settles one payment on either settle route. See
 [ADR-0010](../adrs/0010-x402-public-boundary.md) and
 [ADR-0011](../adrs/0011-zcash-x402-exact-binding.md).
 
@@ -286,7 +286,7 @@ At wire boundaries, typed errors map to HTTP status codes via a single
 - ZIP-316 unified addresses (recognised; full parsing via zally).
 - ZIP-302 memos (constructed via zally's `Memo::from_bytes`).
 - ZIP-225 + ZIP-244 transactions and txids. The `/settle` expiry gate parses
-  v5 and v6 (NU6.3/Ironwood) through zally; see
+  v5, v6 (NU6.3/Ironwood), and v7 (NU8) through zally; see
   [ADR-0006](../adrs/0006-facilitator-trust-boundary.md).
 - ZIP-321 payment URIs (parsed and emitted via zally).
 - ZIP-311 Draft1 Sapling payment disclosures (Zally-owned verifier composed

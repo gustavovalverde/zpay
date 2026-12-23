@@ -72,6 +72,7 @@ Produced by `submit_settlement`; rendered at `POST /zpay/v1/settle`.
 | `ExpiryHeightMismatch { prepared_expiry_height, signed_expiry_height }` | not_retryable | 422 | `expiry_height_mismatch` | Signed tx targets a different prepared row; rebuild against this `payment_id`. |
 | `ObsoleteMemoVersion { observed }` | not_retryable | 409 | `obsolete_memo_version` | Cached memo version predates this build; re-prepare against this runtime. |
 | `DpopMismatch` | not_retryable | 403 | `dpop_mismatch` | Settle presented a different DPoP key than prepare; a foreign agent tried to settle. |
+| `TransactionAlreadyUsed { transaction_id }` | not_retryable | 409 | `transaction_already_used` | The transaction belongs to another payment; the wallet must sign a new one. |
 | `Storage(StoreError)` | inherits | 503 | `settle_store_unavailable` | Settle store unreachable; check the `/readyz` store dependency. |
 
 ### `zpay_core::verify::VerifyError`
@@ -118,17 +119,18 @@ Produced by unauthenticated `POST /x402/v2/verify` and
 | `zcash_exact_network_mismatch` | not_retryable | 200 | Requested network does not match the PCZT or configured chain plane. |
 | `zcash_exact_pay_to_mismatch` | not_retryable | 200 | PCZT labelled payment recipient does not match `payTo`. |
 | `zcash_exact_amount_mismatch` | not_retryable | 200 | PCZT labelled payment amount does not match `amount`. |
-| `zcash_exact_pczt_not_verifiable` | not_retryable | 200 | PCZT omitted fields needed for safe effect verification, or used an unsupported labelled output form. |
+| `zcash_exact_pczt_not_verifiable` | not_retryable | 200 | A labelled output omits its recipient or note seed, its note commitment contradicts its stated recipient or amount, or it is a transparent or post-quantum output. |
 | `zcash_exact_pczt_not_extractable` | not_retryable | 200 | PCZT verification passed but transaction extraction failed. |
 | `zcash_exact_transaction_invalid_encoding` | not_retryable | 200 | Chain plane rejected the extracted transaction bytes as invalid encoding. |
 | `zcash_exact_transaction_rejected` | not_retryable | 200 | Chain plane rejected the extracted transaction under consensus or policy rules. |
 | `zcash_exact_settlement_unknown` | retryable | 200 | Chain plane did not return a determinate broadcast outcome. |
 | `zpay_payment_id_invalid` | not_retryable | 200 | `extra.zpayPaymentId` was present but not a valid zpay payment id. |
-| `zpay_payment_not_prepared` | not_retryable | 200 | `extra.zpayPaymentId` named no active prepared row. |
+| `duplicate_settlement` | not_retryable | 200 | The transaction already pays for another payment, or already settled a request without `extra.zpayPaymentId`. The settle response names it in `transaction`. |
+| `zpay_payment_not_prepared` | not_retryable | 200 | `extra.zpayPaymentId` named no active prepared row, and the request is not an exact retry of the payment it settled. If the buyer already sent this transaction, check it on chain before asking for another payment. |
 | `zpay_payment_requirements_mismatch` | not_retryable | 200 | The prepared row's amount, recipient, or network did not match the x402 requirements. |
 | `zpay_payment_expiry_mismatch` | not_retryable | 200 | The extracted PCZT expiry height did not match the prepared row. |
 | `zpay_payment_store_unavailable` | retryable | 200 | The prepared-row store could not be read or updated while linking x402 settlement. |
-| `zpay_payment_ledger_unavailable` | retryable | 200 | The settlement ledger could not record a broadcast outcome after x402 settlement. |
+| `zpay_payment_ledger_unavailable` | retryable | 200 | The settlement ledger could not be read, or could not claim the transaction or record its outcome. Retry the same request. |
 | `chain_unavailable` | retryable | 200 | Chain plane could not be reached during x402 settlement. |
 
 ### `zpay_x402::dpop::DpopError`
@@ -149,7 +151,7 @@ Produced by `zspend-runtime`; rendered at `POST /v1/payments/sign`.
 
 | Variant | Retry | HTTP | `kind` | Operator hint |
 |---------|-------|------|--------|---------------|
-| `PaymentRequestInvalid` | not_retryable | 400 | `payment_request_invalid` | The ZIP-321 request is malformed or names the wrong network. |
+| `PaymentRequestInvalid` | not_retryable | 400 | `payment_request_invalid` | The ZIP-321 request is malformed, names the wrong network, pays an address this wallet cannot pay under the active network rules, or pays an address that has expired or expires before the payment does. Ask the payee for a current unified address with an Orchard receiver. |
 | `DpopProofInvalid` | not_retryable | 401 | `dpop_proof_invalid` | The caller must mint a fresh DPoP proof. |
 | `AccessTokenInvalid` | not_retryable | 401 | `access_token_invalid` | The caller must re-authenticate and obtain a valid `payment_authorization`. |
 | `TokenRevoked` | not_retryable | 401 | `token_revoked` | The issuer revoked this access-token `jti`; request a new authorization. |
