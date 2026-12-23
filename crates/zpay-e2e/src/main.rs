@@ -1302,7 +1302,7 @@ enum HarnessError {
         status: reqwest::StatusCode,
     },
     #[error(
-        "insufficient funds: spendable={spendable_zat}, requested={requested_zat} (+ ~5000 zat fee)"
+        "insufficient funds: spendable={spendable_zat}, requested={requested_zat} (plus the network fee)"
     )]
     InsufficientFunds {
         spendable_zat: u64,

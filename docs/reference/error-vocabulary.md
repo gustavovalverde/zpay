@@ -149,7 +149,7 @@ Produced by `zspend-runtime`; rendered at `POST /v1/payments/sign`.
 
 | Variant | Retry | HTTP | `kind` | Operator hint |
 |---------|-------|------|--------|---------------|
-| `PaymentRequestInvalid` | not_retryable | 400 | `payment_request_invalid` | The ZIP-321 request is malformed or names the wrong network. |
+| `PaymentRequestInvalid` | not_retryable | 400 | `payment_request_invalid` | The ZIP-321 request is malformed, names the wrong network, or pays an address this wallet cannot pay under the active network rules. Ask the payee for a unified address with an Orchard receiver. |
 | `DpopProofInvalid` | not_retryable | 401 | `dpop_proof_invalid` | The caller must mint a fresh DPoP proof. |
 | `AccessTokenInvalid` | not_retryable | 401 | `access_token_invalid` | The caller must re-authenticate and obtain a valid `payment_authorization`. |
 | `TokenRevoked` | not_retryable | 401 | `token_revoked` | The issuer revoked this access-token `jti`; request a new authorization. |

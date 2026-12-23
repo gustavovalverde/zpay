@@ -82,6 +82,9 @@ mod tests {
             None,
             None,
         )
+        .map_err(|error| zally_chain::SubmitterError::Unavailable {
+            reason: format!("minimal transaction amounts did not balance: {error}"),
+        })?
         .freeze()
         .map_err(|error| zally_chain::SubmitterError::Unavailable {
             reason: format!("minimal transaction did not freeze: {error}"),

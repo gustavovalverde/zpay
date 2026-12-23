@@ -21,6 +21,8 @@
 mod bootstrap;
 mod capture_submitter;
 #[cfg(test)]
+mod facilitator_fixture;
+#[cfg(test)]
 mod funded_testnet_wallet;
 mod init;
 mod ledger;
@@ -53,6 +55,7 @@ use zally_chain::ChainSource;
 use zally_core::{AccountId, BlockHeight, Network};
 use zally_keys::{AgeFileSealing, AgeFileSealingOptions, SealingPosture, SeedSealing as _};
 use zally_pczt::PcztBytes;
+use zally_storage::ProposalRejectionKind;
 use zally_wallet::{
     PaymentRequest, ProposalPlan, SendOutcome, SyncDriver, SyncDriverOptions, SyncDriverPhase,
     SyncHandle, SyncSnapshot, SyncStatus, Wallet, WalletError,
@@ -1642,7 +1645,7 @@ fn load_jwks(path: Option<&PathBuf>) -> Result<JwkSet, StartupError> {
 
 #[allow(
     clippy::wildcard_enum_match_arm,
-    reason = "the three caller-actionable wallet errors are matched explicitly; the remaining internal variants all map to a generic 500, and enumerating them would only trip match_same_arms"
+    reason = "the caller-actionable wallet errors are matched explicitly; the remaining internal variants all map to a generic 500, and enumerating them would only trip match_same_arms"
 )]
 fn map_wallet_err(err: &zally_wallet::WalletError) -> ProblemResponse {
     match err {
@@ -1685,6 +1688,16 @@ fn map_wallet_err(err: &zally_wallet::WalletError) -> ProblemResponse {
                 requested_zat.as_u64(),
                 spendable_zat.as_u64(),
             ),
+        )),
+        zally_wallet::WalletError::ProposalRejected {
+            kind:
+                ProposalRejectionKind::SaplingDepositForbidden
+                | ProposalRejectionKind::RecipientAddressUnsupported,
+            reason,
+        } => problem_response(ProblemDetail::not_retryable(
+            ProblemKind::PaymentRequestInvalid,
+            "this wallet cannot pay the recipient address",
+            format!("{reason}; ask the payee for a unified address with an Orchard receiver"),
         )),
         other => ProblemResponse::server_error(ProblemDetail::not_retryable(
             ProblemKind::NotReady,
@@ -2078,6 +2091,7 @@ mod tests {
         WireNetworkOut, build_router, parse_network, readyz_state, recompute_intent_hash,
     };
     use crate::bootstrap::{BootstrapInputs, ChainSourceFactory, bootstrap};
+    use crate::facilitator_fixture::FacilitatorFixture;
     use crate::funded_testnet_wallet::fund_wallet;
     use crate::init;
     use crate::ledger::{Reservation, UsageLedger};
@@ -2100,9 +2114,11 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
     use tempfile::tempdir;
     use tower::ServiceExt as _;
-    use zally_core::{BlockHeight, Network};
+    use zally_core::{BlockHeight, BranchId, Network};
     use zally_keys::SealingPosture;
     use zally_testkit::MockChainSource;
+    use zcash_primitives::transaction::Transaction;
+    use zpay_core::prepare::Preparation;
     use zspend_core::{ProblemDetail, ProblemKind, SigningPolicy};
 
     #[test]
@@ -2661,14 +2677,20 @@ mod tests {
     async fn state_with_issuer(
         issuer: &FixtureIssuer,
     ) -> Result<AppState, Box<dyn std::error::Error>> {
-        state_with_issuer_on_chain(issuer, Arc::new(MockChainSource::new(Network::Testnet))).await
+        state_with_issuer_on_chain(
+            issuer,
+            WALLET_BIRTHDAY,
+            Arc::new(MockChainSource::new(Network::Testnet)),
+        )
+        .await
     }
 
     async fn state_with_issuer_on_chain(
         issuer: &FixtureIssuer,
+        birthday: u32,
         chain: Arc<MockChainSource>,
     ) -> Result<AppState, Box<dyn std::error::Error>> {
-        let base = build_state_on_chain(Network::Testnet, WALLET_BIRTHDAY, chain).await?;
+        let base = build_state_on_chain(Network::Testnet, birthday, chain).await?;
         Ok(AppState {
             jwks: Arc::new(issuer.jwks.clone()),
             ..base
@@ -2760,9 +2782,30 @@ mod tests {
     const SIGN_URL: &str = "http://127.0.0.1:8090/v1/payments/sign";
     const ACCESS_TOKEN_JTI: &str = "01ACCESSTOKENJTI0000000000";
     const PAYMENT_ID: &str = "01KT9A0V431VGD5YH7R7G635HC";
-    /// A Testnet height under NU7, the last upgrade the pinned Zally signs for.
-    const WALLET_BIRTHDAY: u32 = 4_700_000;
+    /// A Testnet height after NU8, which activates at 4,726,000.
+    const WALLET_BIRTHDAY: u32 = 4_730_000;
+    /// A Testnet height under NU7.
+    const NU7_WALLET_BIRTHDAY: u32 = 4_700_000;
     const TARGET_EXPIRY: u32 = WALLET_BIRTHDAY + 100;
+
+    /// The parts of a payment that the token, the intent hash, and the sign
+    /// request must agree on.
+    #[derive(Clone, Copy)]
+    struct PaymentTerms<'a> {
+        recipient_rar: &'a str,
+        payment_id: &'a str,
+        target_expiry_height: u32,
+    }
+
+    impl<'a> PaymentTerms<'a> {
+        fn fixture(recipient_rar: &'a str) -> Self {
+            Self {
+                recipient_rar,
+                payment_id: PAYMENT_ID,
+                target_expiry_height: TARGET_EXPIRY,
+            }
+        }
+    }
 
     fn unix_now_secs() -> i64 {
         SystemTime::now()
@@ -2820,6 +2863,20 @@ mod tests {
         recipient_rar: &str,
         intent_hash: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
+        mint_token_for_terms(
+            issuer,
+            dpop_jkt,
+            PaymentTerms::fixture(recipient_rar),
+            intent_hash,
+        )
+    }
+
+    fn mint_token_for_terms(
+        issuer: &FixtureIssuer,
+        dpop_jkt: &str,
+        terms: PaymentTerms<'_>,
+        intent_hash: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
         let mut header = Header::new(Algorithm::EdDSA);
         header.kid = Some(ISSUER_KID.to_owned());
         let claims = json!({
@@ -2830,11 +2887,11 @@ mod tests {
             "authorization_details": [{
                 "type": "payment_authorization",
                 "chain": { "namespace": "zcash", "reference": "test" },
-                "recipient": recipient_rar,
+                "recipient": terms.recipient_rar,
                 "amount": { "currency": "ZEC", "value": "50000000", "unit": "base" },
-                "payment_id": PAYMENT_ID,
+                "payment_id": terms.payment_id,
                 "intent_hash": intent_hash,
-                "expires_at": { "kind": "block_height", "value": TARGET_EXPIRY },
+                "expires_at": { "kind": "block_height", "value": terms.target_expiry_height },
             }],
         });
         Ok(encode(&header, &claims, &issuer.encoding)?)
@@ -2844,6 +2901,10 @@ mod tests {
     /// signed `chain`/`amount`/`payment_id`/`expiry`; `intent_hash` is
     /// irrelevant to the recompute itself and carries a placeholder.
     fn recompute_auth(recipient_rar: &str) -> zspend_core::PaymentAuthorization {
+        recompute_auth_for_terms(PaymentTerms::fixture(recipient_rar))
+    }
+
+    fn recompute_auth_for_terms(terms: PaymentTerms<'_>) -> zspend_core::PaymentAuthorization {
         use zspend_core::{
             Amount, AmountUnit, ChainId, ExpiresAt, IntentHashString, PaymentAuthorizationType,
         };
@@ -2853,15 +2914,15 @@ mod tests {
                 namespace: "zcash".to_owned(),
                 reference: "test".to_owned(),
             },
-            recipient: recipient_rar.to_owned(),
+            recipient: terms.recipient_rar.to_owned(),
             amount: Amount {
                 currency: "ZEC".to_owned(),
                 value: "50000000".to_owned(),
                 unit: AmountUnit::Base,
             },
-            payment_id: PAYMENT_ID.to_owned(),
+            payment_id: terms.payment_id.to_owned(),
             intent_hash: IntentHashString("v1:sha256:placeholder".to_owned()),
-            expires_at: ExpiresAt::BlockHeight(TARGET_EXPIRY),
+            expires_at: ExpiresAt::BlockHeight(terms.target_expiry_height),
         }
     }
 
@@ -2970,33 +3031,92 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn funded_wallet_signs_an_extractable_payment() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let issuer = fixture_issuer()?;
+    /// Signs `uri` through the real route with a token whose terms match it, and
+    /// returns the status, the response body, and the intent hash.
+    async fn sign_uri(
+        state: AppState,
+        issuer: &FixtureIssuer,
+        uri: &str,
+        payment_id: &str,
+        target_expiry_height: u32,
+    ) -> Result<(StatusCode, serde_json::Value, String), Box<dyn std::error::Error>> {
+        let parsed = PaymentRequest::from_uri(uri, Network::Testnet)?;
+        let payment = parsed.payments().first().ok_or("no payment parsed")?;
+        let recipient_caip10 = format!("zcash:test:{}", payment.recipient.encoded());
+        let terms = PaymentTerms {
+            recipient_rar: &recipient_caip10,
+            payment_id,
+            target_expiry_height,
+        };
+        let intent_hash = recompute_intent_hash(
+            &recompute_auth_for_terms(terms),
+            &recipient_caip10,
+            payment.amount.as_u64(),
+        )?;
+        let key = dpop_key()?;
+        let token = mint_token_for_terms(issuer, &key.jkt, terms, &intent_hash)?;
+        let proof = mint_dpop(&key, &token)?;
+        let body = json!({
+            "payment_request": { "scheme": "zip321", "value": uri },
+            "network": "testnet",
+            "payment_id": payment_id,
+            "target_expiry_height": target_expiry_height,
+        });
+        let (status, wire) = send_sign_body(state, &token, &proof, body.to_string()).await?;
+        Ok((status, wire, intent_hash))
+    }
+
+    /// A wallet born at `birthday` that holds one spendable 1 ZEC Ironwood note.
+    async fn funded_state(
+        issuer: &FixtureIssuer,
+        birthday: u32,
+    ) -> Result<AppState, Box<dyn std::error::Error>> {
         let chain = Arc::new(MockChainSource::new(Network::Testnet));
-        let state = state_with_issuer_on_chain(&issuer, Arc::clone(&chain)).await?;
+        let state = state_with_issuer_on_chain(issuer, birthday, Arc::clone(&chain)).await?;
         let wallet_address = state.current_unified_address().await?;
         fund_wallet(
             &state.wallet,
             &chain,
             &wallet_address,
-            WALLET_BIRTHDAY + 1,
+            birthday + 1,
             100_000_000,
         )
         .await?;
-        let ledger = state.spend_idempotency_cache.clone();
-        let (uri, recipient_caip10, amount) = paying_request(&state).await?;
-        let intent_hash = recompute_intent_hash(
-            &recompute_auth(&recipient_caip10),
-            &recipient_caip10,
-            amount,
-        )?;
-        let key = dpop_key()?;
-        let token = mint_token_with_intent(&issuer, &key.jkt, &recipient_caip10, &intent_hash)?;
-        let proof = mint_dpop(&key, &token)?;
+        Ok(state)
+    }
 
-        let (status, wire) = send_sign_body(state, &token, &proof, sign_body_for(&uri)).await?;
+    fn extract_signed(
+        wire: &serde_json::Value,
+    ) -> Result<zally_pczt::ExtractedTransaction, Box<dyn std::error::Error>> {
+        let pczt_base64 = wire["signed_payload"]["bytes"]
+            .as_str()
+            .ok_or("no signed bytes")?;
+        let pczt = zally_pczt::PcztBytes::from_serialized(
+            URL_SAFE_NO_PAD.decode(pczt_base64)?,
+            Network::Testnet,
+        );
+        Ok(zally_pczt::Extractor::new().extract(pczt)?)
+    }
+
+    /// The consensus branch a serialized transaction commits to.
+    fn signed_branch(raw_tx: &[u8]) -> Result<BranchId, Box<dyn std::error::Error>> {
+        // From version 5 the branch is in the bytes, and the reader ignores this argument.
+        let transaction = Transaction::read(raw_tx, BranchId::Sprout)?;
+        Ok(transaction.consensus_branch_id())
+    }
+
+    async fn assert_funded_wallet_signs(
+        birthday: u32,
+        expected_branch: BranchId,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let issuer = fixture_issuer()?;
+        let state = funded_state(&issuer, birthday).await?;
+        let ledger = state.spend_idempotency_cache.clone();
+        let (uri, _, _) = paying_request(&state).await?;
+        let target_expiry_height = birthday + 100;
+
+        let (status, wire, intent_hash) =
+            sign_uri(state, &issuer, &uri, PAYMENT_ID, target_expiry_height).await?;
 
         assert_eq!(status, StatusCode::OK, "{wire}");
         let signed = &wire["signed_payload"];
@@ -3006,20 +3126,18 @@ mod tests {
         );
         assert_eq!(
             signed["expires_at"]["value"].as_u64(),
-            Some(u64::from(TARGET_EXPIRY))
+            Some(u64::from(target_expiry_height))
         );
-        // ZIP-317: 5,000 zat for each of the two Ironwood actions.
-        assert_eq!(signed["fee"]["value"].as_str(), Some("10000"));
-        let pczt = zally_pczt::PcztBytes::from_serialized(
-            URL_SAFE_NO_PAD.decode(signed["bytes"].as_str().unwrap_or_default())?,
-            Network::Testnet,
-        );
-        let extracted = zally_pczt::Extractor::new().extract(pczt)?;
+        // ZIP-317 on Testnet from height 4,465,026: 1,000 zat for each of the
+        // two Ironwood actions.
+        assert_eq!(signed["fee"]["value"].as_str(), Some("2000"));
+        let extracted = extract_signed(&wire)?;
         assert_eq!(
             signed["tx_id"].as_str(),
             Some(extracted.tx_id.to_rpc_hex().as_str()),
             "a facilitator must extract the transaction the wallet recorded",
         );
+        assert_eq!(signed_branch(&extracted.raw_bytes)?, expected_branch);
         assert!(
             matches!(
                 ledger.reserve(ACCESS_TOKEN_JTI, &intent_hash).await?,
@@ -3027,6 +3145,117 @@ mod tests {
             ),
             "a replay must return the signed payload instead of signing again",
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn funded_wallet_signs_an_extractable_payment() -> Result<(), Box<dyn std::error::Error>>
+    {
+        assert_funded_wallet_signs(WALLET_BIRTHDAY, BranchId::Nu8).await
+    }
+
+    #[tokio::test]
+    async fn funded_wallet_signs_an_extractable_payment_under_nu7()
+    -> Result<(), Box<dyn std::error::Error>> {
+        assert_funded_wallet_signs(NU7_WALLET_BIRTHDAY, BranchId::Nu7).await
+    }
+
+    #[tokio::test]
+    async fn paying_a_sapling_address_from_ironwood_is_an_invalid_request()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const SAPLING_RECIPIENT: &str = "ztestsapling12p79hg7sffq7j2ukmpur208cyy7cxdr4mkwnn8eh09w3hgnysv6dmtwuwy8z7e6lvgmngrxeh6g";
+        let issuer = fixture_issuer()?;
+        let state = funded_state(&issuer, WALLET_BIRTHDAY).await?;
+        let ledger = state.spend_idempotency_cache.clone();
+        let uri = format!("zcash:{SAPLING_RECIPIENT}?amount=0.5");
+
+        let (status, wire, intent_hash) =
+            sign_uri(state, &issuer, &uri, PAYMENT_ID, TARGET_EXPIRY).await?;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{wire}");
+        let problem: ProblemDetail = serde_json::from_value(wire)?;
+        assert_eq!(problem.kind, ProblemKind::PaymentRequestInvalid);
+        assert_eq!(
+            problem.title, "this wallet cannot pay the recipient address",
+            "{}",
+            problem.detail
+        );
+        assert!(
+            matches!(
+                ledger.reserve(ACCESS_TOKEN_JTI, &intent_hash).await?,
+                Reservation::Fresh
+            ),
+            "a refused recipient must not consume the access-token jti",
+        );
+        Ok(())
+    }
+
+    /// Prepares a payment with `facilitator` and signs it with a funded wallet.
+    async fn prepare_and_sign(
+        facilitator: &FacilitatorFixture,
+    ) -> Result<(Preparation, serde_json::Value), Box<dyn std::error::Error>> {
+        let issuer = fixture_issuer()?;
+        let state = funded_state(&issuer, WALLET_BIRTHDAY).await?;
+        let preparation = facilitator.prepare().await?;
+        let (status, wire, _) = sign_uri(
+            state,
+            &issuer,
+            &preparation.payment_uri,
+            &preparation.payment_id.0,
+            preparation.expiry_height,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{wire}");
+        Ok((preparation, wire))
+    }
+
+    #[tokio::test]
+    async fn lifecycle_settle_accepts_a_payment_signed_for_nu8()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let facilitator = FacilitatorFixture::new(WALLET_BIRTHDAY + 13, 50_000_000)?;
+        let (preparation, wire) = prepare_and_sign(&facilitator).await?;
+        let extracted = extract_signed(&wire)?;
+
+        let (status, settled) = facilitator
+            .settle(&preparation.payment_id.0, &extracted.raw_bytes)
+            .await?;
+
+        assert_eq!(status, StatusCode::OK, "{settled}");
+        assert_eq!(
+            settled["broadcast_outcome"]["kind"].as_str(),
+            Some("accepted"),
+            "{settled}"
+        );
+        assert!(settled["watch_id"].is_string(), "{settled}");
+        assert_eq!(
+            facilitator.submitted_bytes(),
+            vec![extracted.raw_bytes.clone()]
+        );
+        assert_eq!(signed_branch(&extracted.raw_bytes)?, BranchId::Nu8);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn x402_settle_accepts_a_payment_signed_for_nu8() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let facilitator = FacilitatorFixture::new(WALLET_BIRTHDAY + 13, 50_000_000)?;
+        let (preparation, wire) = prepare_and_sign(&facilitator).await?;
+        let pczt_base64 = wire["signed_payload"]["bytes"]
+            .as_str()
+            .ok_or("no signed bytes")?;
+
+        let settled = facilitator
+            .settle_x402(&preparation.payment_id.0, pczt_base64)
+            .await?;
+
+        assert!(settled.success, "{:?}", settled.error_reason);
+        assert_eq!(
+            settled.transaction.as_deref(),
+            wire["signed_payload"]["tx_id"].as_str()
+        );
+        let submitted = facilitator.submitted_bytes();
+        assert_eq!(submitted.len(), 1);
+        assert_eq!(signed_branch(&submitted[0])?, BranchId::Nu8);
         Ok(())
     }
 

@@ -48,6 +48,7 @@ zpay-store.workspace = true
 zspend-core.workspace = true
 
 [dev-dependencies]
+hex.workspace = true
 http-body-util = "0.1"
 incrementalmerkletree.workspace = true
 # `use_pem` (a default feature the workspace strips with default-features=false)
@@ -65,3 +66,7 @@ zally-testkit.workspace = true
 zcash_keys.workspace = true
 zcash_primitives.workspace = true
 zcash_protocol.workspace = true
+zcash-payment-disclosure.workspace = true
+zpay-core = { workspace = true, features = ["in_memory"] }
+zpay-testkit.workspace = true
+zpay-x402.workspace = true
