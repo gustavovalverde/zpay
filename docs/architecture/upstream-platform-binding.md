@@ -22,11 +22,18 @@ zpay depends on:
 | `zally-testkit` | tests | fixtures and mock chain sources. |
 
 Pin: workspace `Cargo.toml` pins one git rev for every zally crate, currently
-`c4a40ac` (after release v0.3.0, the first revision on `zinder-client` 1.0).
+`10e1a27` (after release v0.3.0, on `zinder-client` 1.0).
 This revision provides payment-disclosure
 production and verification, epoch-pinned native chain reads, separate
 visible and settled tip semantics, typed Zinder transaction submission, and a
 single-writer lock on each wallet database file.
+
+zally treats `SubmitOutcome::Queued` as undecided. Its wallet calls resubmit a
+queued transaction and fail with `BroadcastUnconfirmed` unless the node accepts
+it. A `Submitter` that hands the transaction off for good, such as zspend's
+`CaptureSubmitter`, must answer `Accepted`. zpay's settle path calls the
+`Submitter` directly and keeps watching a queued transaction (see
+[Facilitator plane](facilitator-plane.md)).
 
 ## zinder
 
@@ -81,6 +88,22 @@ resolves, pinned exactly in the workspace `Cargo.toml`: `zcash_keys 0.17.0`,
 `zcash_proofs 0.31.0`, `pczt 0.10.0`, `orchard 0.16.0`, `sapling-crypto 0.9`,
 and `zip32 0.3`. Advance the family together with zally so intra-workspace
 types stay coherent. There is no `[patch.crates-io]` section.
+
+### Network upgrade support
+
+This cohort supports network upgrades through NU7. NU8 is active on Mainnet from
+height 3,685,000 and on Testnet from height 4,726,000. From those heights:
+
+- zspend and every other wallet built on the pinned zally sign for the NU7
+  consensus branch, so the network rejects the transaction. zspend does not
+  detect this, and the notes stay reserved until the transaction expires.
+- `/settle` and the x402 routes cannot parse a transaction signed for NU8.
+- `/zpay/v1/verify` cannot check a disclosure for a transaction mined under NU8.
+
+Chain tip reads, wallet sync, and confirmation tracking by transaction ID still
+work. Payments work on Regtest while NU8 is inactive. Payments on public
+networks need a zally release on a cohort that supports NU8
+(`zcash_protocol` 0.12 or later).
 
 ## Version-pinning policy
 

@@ -49,15 +49,19 @@ zspend-core.workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1"
+incrementalmerkletree.workspace = true
 # `use_pem` (a default feature the workspace strips with default-features=false)
 # is needed only by the test DPoP-key helper's EncodingKey::from_ec_pem; the
 # binary never parses PEM. Cargo unifies the feature into the test profile only.
 jsonwebtoken = { workspace = true, features = ["use_pem"] }
+orchard.workspace = true
 p256 = { workspace = true, features = ["pkcs8", "pem"] }
+rand = "0.10"
 rand_core = { version = "0.6", features = ["std"] }
 ring = "0.17"
 tempfile.workspace = true
 tower = { version = "0.5", features = ["util"] }
 zally-testkit.workspace = true
+zcash_keys.workspace = true
 zcash_primitives.workspace = true
 zcash_protocol.workspace = true

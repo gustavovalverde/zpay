@@ -107,6 +107,13 @@ Steps:
 `BroadcastOutcome` mirrors zinder's typed response: `accepted`, `duplicate`,
 `invalid_encoding`, `rejected`, `unknown`.
 
+`accepted` also covers a transaction the node has queued but not yet verified.
+zpay keeps watching it because it can still be mined. If the node drops it, the
+payment stays `broadcast` until its expiry height passes, then reports
+`expired`, and the payer must prepare again. Treat only `mined` or `final` as
+payment, including on the x402 settle route, where a queued transaction returns
+`success: true`.
+
 There is no Proof-of-Human step at settle. Spend-policy authority for the
 agent-signed path lives in the identity issuer (see
 [ADR-0008](../adrs/0008-compliance-authority-placement.md)).

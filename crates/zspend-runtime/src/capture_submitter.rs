@@ -1,15 +1,16 @@
 //! `CaptureSubmitter`: records the signed transaction bytes instead of
 //! broadcasting them.
 //!
-//! Implements [`zally_chain::Submitter`] so the wallet's `send_payment` path
-//! can be reused unchanged, but instead of forwarding the bytes to a chain
-//! plane the submitter captures them into an inner buffer. The runtime then
-//! base64-encodes the captured bytes into the `/v1/payments/sign` response so
-//! the caller (the agent BFF) can forward them to `zpay-runtime /settle`.
+//! `Wallet::extract_and_submit_pczt` needs a [`zally_chain::Submitter`] to
+//! finish an extraction and report the fee and expiry it signed. zspend never
+//! broadcasts: the caller forwards the signed PCZT to a facilitator, which does.
+//! This submitter ends the wallet's part of the flow.
 //!
-//! The submit call returns [`SubmitOutcome::Queued`] with the canonical
-//! transaction ID derived from the captured bytes, allowing the wallet to
-//! validate the success response against its own extracted transaction.
+//! The submit call returns [`SubmitOutcome::Accepted`] with the canonical
+//! transaction ID derived from the captured bytes, because the capture is final.
+//! [`SubmitOutcome::Queued`] would tell the wallet that a node is still
+//! deciding: it resubmits a queued transaction and then fails the signature with
+//! `WalletError::BroadcastUnconfirmed`.
 
 use std::sync::Arc;
 
@@ -58,7 +59,7 @@ impl Submitter for CaptureSubmitter {
             }
         };
         *self.captured.lock() = Some(raw_tx.to_vec());
-        Ok(SubmitOutcome::Queued { tx_id })
+        Ok(SubmitOutcome::Accepted { tx_id })
     }
 }
 
@@ -95,7 +96,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn captures_bytes_and_queues_for_wallet_txid() -> Result<(), zally_chain::SubmitterError>
+    async fn captures_bytes_and_accepts_the_wallet_txid() -> Result<(), zally_chain::SubmitterError>
     {
         let submitter = CaptureSubmitter::new(Network::Testnet);
         let raw_tx = valid_transaction_bytes()?;
@@ -107,7 +108,7 @@ mod tests {
         let outcome = submitter.submit(&raw_tx).await?;
         assert_eq!(
             outcome,
-            SubmitOutcome::Queued {
+            SubmitOutcome::Accepted {
                 tx_id: expected_tx_id,
             }
         );

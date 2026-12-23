@@ -2,6 +2,11 @@
 
 Zspend embeds Zally in the process that holds the wallet and signs the payment. Zpay verifies it, submits it through Zinder, and tracks it to settlement. You can stop after checking the empty wallet or continue with the same wallet for one Testnet payment.
 
+> **Payments do not complete on public Testnet.** Testnet runs NU8, which this
+> version does not support, so the network rejects the signed transaction.
+> Stop after you check the empty wallet, and do not fund it. See
+> [network upgrade support](../architecture/upstream-platform-binding.md#network-upgrade-support).
+
 ## Build and check the endpoint
 
 Use a clean Bash shell on Linux with Git, rustup, a C/C++ toolchain, `pkg-config`, OpenSSL headers, Clang and libclang headers, protobuf compiler, Node.js, `grpcurl`, `jq`, `b2sum`, and `curl`. Install a system CA trust store for the public TLS endpoint. The [Zspend build image](../../Dockerfile.zspend) lists the Debian build packages.

@@ -6114,7 +6114,7 @@ dependencies = [
 [[package]]
 name = "zally-chain"
 version = "0.3.0"
-source = "git+https://github.com/gustavovalverde/zally?rev=c4a40ac6004f340a8bd1933caa0ec06472bc2294#c4a40ac6004f340a8bd1933caa0ec06472bc2294"
+source = "git+https://github.com/gustavovalverde/zally?rev=10e1a2740f10a53e92d511fb4467bb9bf5fedae5#10e1a2740f10a53e92d511fb4467bb9bf5fedae5"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -6132,7 +6132,7 @@ dependencies = [
 [[package]]
 name = "zally-core"
 version = "0.3.0"
-source = "git+https://github.com/gustavovalverde/zally?rev=c4a40ac6004f340a8bd1933caa0ec06472bc2294#c4a40ac6004f340a8bd1933caa0ec06472bc2294"
+source = "git+https://github.com/gustavovalverde/zally?rev=10e1a2740f10a53e92d511fb4467bb9bf5fedae5#10e1a2740f10a53e92d511fb4467bb9bf5fedae5"
 dependencies = [
  "base64 0.23.1",
  "hex",
@@ -6147,7 +6147,7 @@ dependencies = [
 [[package]]
 name = "zally-keys"
 version = "0.3.0"
-source = "git+https://github.com/gustavovalverde/zally?rev=c4a40ac6004f340a8bd1933caa0ec06472bc2294#c4a40ac6004f340a8bd1933caa0ec06472bc2294"
+source = "git+https://github.com/gustavovalverde/zally?rev=10e1a2740f10a53e92d511fb4467bb9bf5fedae5#10e1a2740f10a53e92d511fb4467bb9bf5fedae5"
 dependencies = [
  "age",
  "async-trait",
@@ -6164,7 +6164,7 @@ dependencies = [
 [[package]]
 name = "zally-pczt"
 version = "0.3.0"
-source = "git+https://github.com/gustavovalverde/zally?rev=c4a40ac6004f340a8bd1933caa0ec06472bc2294#c4a40ac6004f340a8bd1933caa0ec06472bc2294"
+source = "git+https://github.com/gustavovalverde/zally?rev=10e1a2740f10a53e92d511fb4467bb9bf5fedae5#10e1a2740f10a53e92d511fb4467bb9bf5fedae5"
 dependencies = [
  "orchard",
  "pczt",
@@ -6189,7 +6189,7 @@ dependencies = [
 [[package]]
 name = "zally-storage"
 version = "0.3.0"
-source = "git+https://github.com/gustavovalverde/zally?rev=c4a40ac6004f340a8bd1933caa0ec06472bc2294#c4a40ac6004f340a8bd1933caa0ec06472bc2294"
+source = "git+https://github.com/gustavovalverde/zally?rev=10e1a2740f10a53e92d511fb4467bb9bf5fedae5#10e1a2740f10a53e92d511fb4467bb9bf5fedae5"
 dependencies = [
  "async-trait",
  "blake2b_simd",
@@ -6225,7 +6225,7 @@ dependencies = [
 [[package]]
 name = "zally-testkit"
 version = "0.3.0"
-source = "git+https://github.com/gustavovalverde/zally?rev=c4a40ac6004f340a8bd1933caa0ec06472bc2294#c4a40ac6004f340a8bd1933caa0ec06472bc2294"
+source = "git+https://github.com/gustavovalverde/zally?rev=10e1a2740f10a53e92d511fb4467bb9bf5fedae5#10e1a2740f10a53e92d511fb4467bb9bf5fedae5"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -6244,7 +6244,7 @@ dependencies = [
 [[package]]
 name = "zally-wallet"
 version = "0.3.0"
-source = "git+https://github.com/gustavovalverde/zally?rev=c4a40ac6004f340a8bd1933caa0ec06472bc2294#c4a40ac6004f340a8bd1933caa0ec06472bc2294"
+source = "git+https://github.com/gustavovalverde/zally?rev=10e1a2740f10a53e92d511fb4467bb9bf5fedae5#10e1a2740f10a53e92d511fb4467bb9bf5fedae5"
 dependencies = [
  "futures-util",
  "hex",
@@ -6272,7 +6272,7 @@ dependencies = [
 [[package]]
 name = "zcash-payment-disclosure"
 version = "0.3.0"
-source = "git+https://github.com/gustavovalverde/zally?rev=c4a40ac6004f340a8bd1933caa0ec06472bc2294#c4a40ac6004f340a8bd1933caa0ec06472bc2294"
+source = "git+https://github.com/gustavovalverde/zally?rev=10e1a2740f10a53e92d511fb4467bb9bf5fedae5#10e1a2740f10a53e92d511fb4467bb9bf5fedae5"
 dependencies = [
  "blake2b_simd",
  "bls12_381",
@@ -7055,12 +7055,15 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "http-body-util",
+ "incrementalmerkletree",
  "jsonwebtoken",
  "libsql",
  "metrics",
  "metrics-exporter-prometheus",
+ "orchard",
  "p256 0.13.2",
  "parking_lot 0.12.5",
+ "rand 0.10.2",
  "rand_core 0.6.4",
  "reqwest",
  "ring",
@@ -7080,6 +7083,7 @@ dependencies = [
  "zally-storage",
  "zally-testkit",
  "zally-wallet",
+ "zcash_keys",
  "zcash_primitives",
  "zcash_protocol 0.11.0",
  "zpay-store",

@@ -20,6 +20,8 @@
 
 mod bootstrap;
 mod capture_submitter;
+#[cfg(test)]
+mod funded_testnet_wallet;
 mod init;
 mod ledger;
 mod revocation;
@@ -2076,6 +2078,7 @@ mod tests {
         WireNetworkOut, build_router, parse_network, readyz_state, recompute_intent_hash,
     };
     use crate::bootstrap::{BootstrapInputs, ChainSourceFactory, bootstrap};
+    use crate::funded_testnet_wallet::fund_wallet;
     use crate::init;
     use crate::ledger::{Reservation, UsageLedger};
     use axum::body::Body;
@@ -2367,19 +2370,26 @@ mod tests {
         network: Network,
         birthday: u32,
     ) -> Result<AppState, Box<dyn std::error::Error>> {
+        build_state_on_chain(network, birthday, Arc::new(MockChainSource::new(network))).await
+    }
+
+    async fn build_state_on_chain(
+        network: Network,
+        birthday: u32,
+        chain: Arc<MockChainSource>,
+    ) -> Result<AppState, Box<dyn std::error::Error>> {
         let dir = tempdir()?;
         let sealed_seed = dir.path().join("wallet.age");
         let storage = dir.path().join("wallet.db");
         init::run(sealed_seed.clone(), false, false, false).await?;
 
-        let mock = Arc::new(MockChainSource::new(network));
         let (wallet, account_id, _chain) = bootstrap(BootstrapInputs {
             network,
             sealed_seed_path: sealed_seed,
             storage_path: storage,
             indexer_grpc_addr: None,
             birthday_override: Some(birthday),
-            chain_source_factory: ChainSourceFactory::Custom(mock),
+            chain_source_factory: ChainSourceFactory::Custom(chain),
         })
         .await?;
 
@@ -2651,7 +2661,14 @@ mod tests {
     async fn state_with_issuer(
         issuer: &FixtureIssuer,
     ) -> Result<AppState, Box<dyn std::error::Error>> {
-        let base = build_state_for_network(Network::Testnet, 4_047_000).await?;
+        state_with_issuer_on_chain(issuer, Arc::new(MockChainSource::new(Network::Testnet))).await
+    }
+
+    async fn state_with_issuer_on_chain(
+        issuer: &FixtureIssuer,
+        chain: Arc<MockChainSource>,
+    ) -> Result<AppState, Box<dyn std::error::Error>> {
+        let base = build_state_on_chain(Network::Testnet, WALLET_BIRTHDAY, chain).await?;
         Ok(AppState {
             jwks: Arc::new(issuer.jwks.clone()),
             ..base
@@ -2734,17 +2751,18 @@ mod tests {
     //
     // These mint a real EdDSA at+jwt plus a matching ES256 DPoP proof so the
     // request clears the whole boundary (token, DPoP, intent recompute, ledger
-    // reserve). A funded wallet / live chain is not available in-process, so a
-    // request that passes the boundary reaches `wallet.send_payment` and fails
-    // with a wallet-level error (no spendable funds), which is the signal that
-    // the verifier+intent+ledger reserve all passed. The signed-payload wire
-    // shape and the cached-replay return are covered by the ledger unit tests
-    // and `signed_payload_serialises_with_expected_fields`.
+    // reserve). Most of them use an unfunded wallet, so a request that passes
+    // the boundary fails with a wallet-level error (no spendable funds), which
+    // is the signal that the verifier+intent+ledger reserve all passed.
+    // `funded_wallet_signs_an_extractable_payment` runs the whole signing
+    // sequence against a funded wallet.
 
     const SIGN_URL: &str = "http://127.0.0.1:8090/v1/payments/sign";
     const ACCESS_TOKEN_JTI: &str = "01ACCESSTOKENJTI0000000000";
     const PAYMENT_ID: &str = "01KT9A0V431VGD5YH7R7G635HC";
-    const TARGET_EXPIRY: u32 = 4_047_100;
+    /// A Testnet height under NU7, the last upgrade the pinned Zally signs for.
+    const WALLET_BIRTHDAY: u32 = 4_700_000;
+    const TARGET_EXPIRY: u32 = WALLET_BIRTHDAY + 100;
 
     fn unix_now_secs() -> i64 {
         SystemTime::now()
@@ -2879,6 +2897,18 @@ mod tests {
         proof: &str,
         body: String,
     ) -> Result<(StatusCode, ProblemKind), Box<dyn std::error::Error>> {
+        let (status, response_body) = send_sign_body(state, token, proof, body).await?;
+        let problem: ProblemDetail = serde_json::from_value(response_body)?;
+        Ok((status, problem.kind))
+    }
+
+    /// POST a custom body with a real DPoP-bound token and return status + JSON body.
+    async fn send_sign_body(
+        state: AppState,
+        token: &str,
+        proof: &str,
+        body: String,
+    ) -> Result<(StatusCode, serde_json::Value), Box<dyn std::error::Error>> {
         let request = Request::builder()
             .method("POST")
             .uri("/v1/payments/sign")
@@ -2889,8 +2919,7 @@ mod tests {
         let response = build_router(state).oneshot(request).await?;
         let status = response.status();
         let bytes = response.into_body().collect().await?.to_bytes();
-        let problem: ProblemDetail = serde_json::from_slice(&bytes)?;
-        Ok((status, problem.kind))
+        Ok((status, serde_json::from_slice(&bytes)?))
     }
 
     #[tokio::test]
@@ -2911,7 +2940,7 @@ mod tests {
         let (status, kind) = post_sign_body(state, &token, &proof, sign_body_for(&uri)).await?;
 
         // The wallet has no spendable funds in-process, so a request that
-        // passed the whole boundary fails inside `wallet.send_payment` with a
+        // passed the whole boundary fails inside `wallet.propose_pczt` with a
         // wallet-layer error (no funds / proposal rejected), NOT a boundary
         // rejection. That a wallet-layer kind is returned proves the token,
         // DPoP, intent recompute, and ledger reserve all admitted the request
@@ -2937,6 +2966,66 @@ mod tests {
                     | ProblemKind::AuthorizationExpired
             ),
             "boundary must have admitted the request, but it was rejected with {kind:?}",
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn funded_wallet_signs_an_extractable_payment() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let issuer = fixture_issuer()?;
+        let chain = Arc::new(MockChainSource::new(Network::Testnet));
+        let state = state_with_issuer_on_chain(&issuer, Arc::clone(&chain)).await?;
+        let wallet_address = state.current_unified_address().await?;
+        fund_wallet(
+            &state.wallet,
+            &chain,
+            &wallet_address,
+            WALLET_BIRTHDAY + 1,
+            100_000_000,
+        )
+        .await?;
+        let ledger = state.spend_idempotency_cache.clone();
+        let (uri, recipient_caip10, amount) = paying_request(&state).await?;
+        let intent_hash = recompute_intent_hash(
+            &recompute_auth(&recipient_caip10),
+            &recipient_caip10,
+            amount,
+        )?;
+        let key = dpop_key()?;
+        let token = mint_token_with_intent(&issuer, &key.jkt, &recipient_caip10, &intent_hash)?;
+        let proof = mint_dpop(&key, &token)?;
+
+        let (status, wire) = send_sign_body(state, &token, &proof, sign_body_for(&uri)).await?;
+
+        assert_eq!(status, StatusCode::OK, "{wire}");
+        let signed = &wire["signed_payload"];
+        assert_eq!(
+            signed["format"].as_str(),
+            Some(SIGNED_PAYLOAD_FORMAT_WIRE_LITERAL)
+        );
+        assert_eq!(
+            signed["expires_at"]["value"].as_u64(),
+            Some(u64::from(TARGET_EXPIRY))
+        );
+        // ZIP-317: 5,000 zat for each of the two Ironwood actions.
+        assert_eq!(signed["fee"]["value"].as_str(), Some("10000"));
+        let pczt = zally_pczt::PcztBytes::from_serialized(
+            URL_SAFE_NO_PAD.decode(signed["bytes"].as_str().unwrap_or_default())?,
+            Network::Testnet,
+        );
+        let extracted = zally_pczt::Extractor::new().extract(pczt)?;
+        assert_eq!(
+            signed["tx_id"].as_str(),
+            Some(extracted.tx_id.to_rpc_hex().as_str()),
+            "a facilitator must extract the transaction the wallet recorded",
+        );
+        assert!(
+            matches!(
+                ledger.reserve(ACCESS_TOKEN_JTI, &intent_hash).await?,
+                Reservation::Completed(_)
+            ),
+            "a replay must return the signed payload instead of signing again",
         );
         Ok(())
     }
