@@ -130,7 +130,13 @@ dashboard (service → Settings → Volumes) or `railway volume`. Mount
 paths are in the service matrix. Losing zpay's volume loses the
 prepared-tx cache (recoverable) and the settlement ledger (requires
 reconciliation); losing zspend's volume destroys the wallet seed unless
-it was provisioned restorably.
+it was provisioned restorably. zpay-demo never shows its mnemonic, so losing
+its volume always destroys the demo wallet and its testnet funds.
+
+Before you deploy a version whose [changelog](../../CHANGELOG.md) says it
+migrates the wallet database, back up the `/var/lib/zspend` and
+`/var/lib/zpay-demo` volumes. The migration runs on the first start and cannot
+be undone.
 
 ## Domain provisioning
 
@@ -161,9 +167,11 @@ CNAME first, then flip `ZPAY_EXPECTED_HOST` and
 ## Rollback
 
 - **Dashboard restore.** Every deploy is in the service history;
-  restore the previous green one. Volume state is unchanged, so check
-  [the zspend upgrade note](zspend-seed.md#before-you-upgrade) first: an
-  earlier zspend cannot use a wallet database that a later one migrated.
+  restore the previous green one. This does not change the volume, and an
+  earlier zspend or zpay-demo cannot use a wallet database that a later one
+  migrated. For those two services, restore the volume backup you made before
+  the upgrade as well. See
+  [the upgrade note](zspend-seed.md#before-you-upgrade).
 - **Script with prior commit.** Check out the prior commit and re-run
   `./scripts/deploy-to-railway.sh <service>`. The deploy message
   carries `git rev-parse --short HEAD` (suffixed `+dirty` when the

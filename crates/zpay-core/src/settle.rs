@@ -12,7 +12,7 @@
 //! plaintext memo content of a shielded transaction: those fields live
 //! inside the AEAD-encrypted output ciphertext keyed by the recipient's
 //! incoming viewing key (ZIP-244 §T.3b/T.4b). Settle therefore checks
-//! only the properties that are observable from the unencrypted v5 tx
+//! only the properties that are observable from the unencrypted transaction
 //! header: the bytes parse as a Zcash transaction, and the parsed
 //! `expiry_height` equals the `expiry_height` zpay returned at
 //! `/prepare`.
@@ -57,7 +57,7 @@ use crate::types::{PaymentId, PaymentNetwork, WatchId, Zatoshis};
 pub struct SettleRequest {
     /// The `payment_id` returned from `prepare`.
     pub payment_id: PaymentId,
-    /// Hex-encoded, user-signed, unbroadcast v5 Zcash transaction.
+    /// Hex-encoded, user-signed, unbroadcast Zcash transaction (v5, v6, or v7).
     pub raw_tx_hex: String,
 }
 

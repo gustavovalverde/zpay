@@ -286,7 +286,7 @@ At wire boundaries, typed errors map to HTTP status codes via a single
 - ZIP-316 unified addresses (recognised; full parsing via zally).
 - ZIP-302 memos (constructed via zally's `Memo::from_bytes`).
 - ZIP-225 + ZIP-244 transactions and txids. The `/settle` expiry gate parses
-  v5 and v6 (NU6.3/Ironwood) through zally; see
+  v5, v6 (NU6.3/Ironwood), and v7 (NU8) through zally; see
   [ADR-0006](../adrs/0006-facilitator-trust-boundary.md).
 - ZIP-321 payment URIs (parsed and emitted via zally).
 - ZIP-311 Draft1 Sapling payment disclosures (Zally-owned verifier composed

@@ -48,13 +48,18 @@ versioning resumes at 1.0.0.
     within 5 seconds. The transaction may still be mined.
   - Seeds are sealed with age 0.13. Seeds sealed by earlier builds still open.
   - The first start migrates the wallet database, and you cannot go back to an
-    earlier build with it. Stop zspend and
-    [back up the wallet volume](docs/runbooks/zspend-seed.md#before-you-upgrade)
-    first.
+    earlier build with it. This applies to zspend, `zpay-demo`, and the e2e tool,
+    which each keep a wallet. Stop them and
+    [back up every wallet volume or directory](docs/runbooks/zspend-seed.md#before-you-upgrade)
+    first. The `zpay-demo` volume is the only copy of its seed.
   - Network fees are lower: 2,000 zatoshis instead of 10,000 for a typical
     shielded payment. Read the fee from the response instead of assuming it.
 - `POST /v1/payments/sign` returns HTTP 400 with `payment_request_invalid` when
-  zspend cannot pay the recipient address under the active network rules.
+  zspend cannot pay the recipient address under the active network rules, or when
+  the address expires before the payment does.
+- `/zpay/v1/prepare` gives a payment 120 blocks to be mined from NU7, instead of
+  40. This keeps the window at about 50 minutes with 25-second blocks. Set
+  `expiry_delta_blocks` on a payee to choose another window.
 - The x402 routes refuse a PCZT whose labelled outputs omit the recipient, value,
   or note seed (`rseed`), with `zcash_exact_pczt_not_verifiable` or
   `zcash_exact_amount_mismatch`. zspend and the demo keep these fields.

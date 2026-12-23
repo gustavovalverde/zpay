@@ -108,6 +108,17 @@ migrates it.
    identity that opens it, so anyone who has it can spend the funds.
 4. Start the new version, and check that `/readyz` reports a fresh wallet sync.
 
+The demo gateway and the end-to-end harness keep wallets of their own, and a new
+version migrates those databases too. Stop the program and copy the whole
+directory before its first start:
+
+| Program | Wallet directory |
+| --- | --- |
+| `zpay-demo` | `ZPAY_DEMO_WALLET_DIR`: `/var/lib/zpay-demo/wallet` in the container image, `.tmp/zpay-demo/wallet` by default elsewhere. It never shows its mnemonic, so this directory is the only copy of its seed. |
+| `zpay-e2e` | The directory you pass as `--wallet-dir` or `ZPAY_E2E_WALLET_DIR`. |
+
+`zpay-runtime` has no wallet.
+
 To go back, stop zspend, restore the whole copy to the volume, and start the
 earlier version. The restored wallet does not know about payments it signed after
 the backup. It learns about them when it syncs the blocks that contain them.

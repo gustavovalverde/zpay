@@ -102,7 +102,7 @@ Steps:
    mismatch.
 3. Parse `raw_tx_hex` through zally and verify the parsed `expiry_height`
    equals the prepared row's. The parse is transaction-version-agnostic
-   across v5 and v6. Recipient, amount, and memo content are not checked
+   across v5, v6, and v7. Recipient, amount, and memo content are not checked
    here; that is `/verify`'s job (ADR-0006).
 4. Claim the transaction ID for this payment; 409 if it belongs to another one.
    See
