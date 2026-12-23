@@ -126,7 +126,7 @@ Produced by unauthenticated `POST /x402/v2/verify` and
 | `zcash_exact_settlement_unknown` | retryable | 200 | Chain plane did not return a determinate broadcast outcome. |
 | `zpay_payment_id_invalid` | not_retryable | 200 | `extra.zpayPaymentId` was present but not a valid zpay payment id. |
 | `duplicate_settlement` | not_retryable | 200 | The transaction already pays for another payment, or already settled a request without `extra.zpayPaymentId`. The settle response names it in `transaction`. |
-| `zpay_payment_not_prepared` | not_retryable | 200 | `extra.zpayPaymentId` named no active prepared row, and the request is not an exact retry of the payment it settled. |
+| `zpay_payment_not_prepared` | not_retryable | 200 | `extra.zpayPaymentId` named no active prepared row, and the request is not an exact retry of the payment it settled. If the buyer already sent this transaction, check it on chain before asking for another payment. |
 | `zpay_payment_requirements_mismatch` | not_retryable | 200 | The prepared row's amount, recipient, or network did not match the x402 requirements. |
 | `zpay_payment_expiry_mismatch` | not_retryable | 200 | The extracted PCZT expiry height did not match the prepared row. |
 | `zpay_payment_store_unavailable` | retryable | 200 | The prepared-row store could not be read or updated while linking x402 settlement. |

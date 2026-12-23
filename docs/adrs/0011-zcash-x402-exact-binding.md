@@ -118,8 +118,16 @@ payment. zpay therefore keeps a claim for every transaction ID it settles, in th
 - zpay claims the transaction before it broadcasts. The primary key lets one
   claim win across concurrent requests, processes, and restarts. If the claim
   cannot be stored, zpay does not broadcast.
-- A claim is never released, even when the broadcast fails. The same payment can
-  retry. Any other payment needs its own transaction.
+- A claim is never released, even when the broadcast fails. Any other payment
+  needs its own transaction. The same payment can retry. With a `zpayPaymentId`
+  whose outcome zpay has not recorded, it can retry only while the prepared
+  payment is still valid. After that, zpay answers `zpay_payment_not_prepared`
+  even if the transaction was broadcast, so check the transaction on chain before
+  you ask the buyer to pay again.
+- zpay cannot tell who made a public transaction. If the transaction is broadcast
+  before zpay receives it, another caller can claim it first, even with a copy
+  that the network rejects. The buyer must then sign a new one. Send the
+  transaction to zpay before anyone broadcasts it.
 - **With `extra.zpayPaymentId`**, the transaction belongs to that payment. An
   exact retry succeeds again, also after settlement, unless the transaction
   expired unmined. Every other request with the transaction is refused.
@@ -135,6 +143,9 @@ find the order it paid for.
 
 zpay cannot check these, so the merchant must:
 
+- Wait until the transaction is mined before it treats a success as payment.
+  Success means that zpay sent the transaction to the network, not that it was
+  mined.
 - Request a new `zpayPaymentId` for each purchase, and release the goods once per
   ID. An exact retry returns success again.
 - Without `zpayPaymentId`, treat `duplicate_settlement` as unpaid unless its own

@@ -117,7 +117,8 @@ directory before its first start:
 | `zpay-demo` | `ZPAY_DEMO_WALLET_DIR`: `/var/lib/zpay-demo/wallet` in the container image, `.tmp/zpay-demo/wallet` by default elsewhere. It never shows its mnemonic, so this directory is the only copy of its seed. |
 | `zpay-e2e` | The directory you pass as `--wallet-dir` or `ZPAY_E2E_WALLET_DIR`. |
 
-`zpay-runtime` has no wallet.
+`zpay-runtime` has no wallet, but a new version can upgrade its store. Stop zpay
+and [back up the store](railway-deploy.md#before-you-deploy-an-upgrade) too.
 
 To go back, stop zspend, restore the whole copy to the volume, and start the
 earlier version. The restored wallet does not know about payments it signed after

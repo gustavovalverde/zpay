@@ -128,15 +128,26 @@ scheme).
 Provision one volume per service, once per environment, via the
 dashboard (service → Settings → Volumes) or `railway volume`. Mount
 paths are in the service matrix. Losing zpay's volume loses the
-prepared-tx cache (recoverable) and the settlement ledger (requires
-reconciliation); losing zspend's volume destroys the wallet seed unless
-it was provisioned restorably. zpay-demo never shows its mnemonic, so losing
-its volume always destroys the demo wallet and its testnet funds.
+prepared-tx cache (recoverable), the settlement ledger (requires
+reconciliation), and the record of used transactions. Without that record, a
+transaction that already paid can settle once more. Losing zspend's volume
+destroys the wallet seed unless it was provisioned restorably. zpay-demo never
+shows its mnemonic, so losing its volume always destroys the demo wallet and its
+testnet funds.
 
-Before you deploy a version whose [changelog](../../CHANGELOG.md) says it
-migrates the wallet database, back up the `/var/lib/zspend` and
-`/var/lib/zpay-demo` volumes. The migration runs on the first start and cannot
-be undone.
+## Before you deploy an upgrade
+
+Database upgrades run on the first start and cannot be undone. A backup is the
+only way back. Read the [changelog](../../CHANGELOG.md) to see which databases a
+version upgrades, and back them up before you deploy:
+
+- **zpay store.** Stop every zpay instance that uses the store, then back up the
+  `/var/lib/zpay` volume. With Turso, back up the database there instead. Do not
+  leave an old zpay running on the upgraded store. It settles payments without
+  recording their transactions as used, and zpay does not add the missing records
+  later.
+- **Wallet databases.** Stop zspend and zpay-demo, then back up the
+  `/var/lib/zspend` and `/var/lib/zpay-demo` volumes.
 
 ## Domain provisioning
 
@@ -177,7 +188,8 @@ CNAME first, then flip `ZPAY_EXPECTED_HOST` and
   carries `git rev-parse --short HEAD` (suffixed `+dirty` when the
   tree has uncommitted changes) so the history stays readable.
 - **zpay store.** An earlier zpay does not start on a store that a later one
-  upgraded. Restore the zpay volume backup you made before the upgrade as well.
+  upgraded. Stop every zpay instance, and restore the volume or Turso backup you
+  [made before the upgrade](#before-you-deploy-an-upgrade) as well.
   That backup does not know the transactions settled since, so check for repeated
   transaction IDs before you release goods.
 

@@ -105,7 +105,8 @@ Steps:
    across v5, v6, and v7. Recipient, amount, and memo content are not checked
    here; that is `/verify`'s job (ADR-0006).
 4. Claim the transaction ID for this payment; 409 if it belongs to another one.
-   See
+   zpay cannot tell who made a public transaction, so another caller can claim it
+   first. Send it to zpay before anyone broadcasts it. See
    [ADR-0011](../adrs/0011-zcash-x402-exact-binding.md#one-transaction-pays-for-one-payment).
 5. Broadcast through the `zally::Submitter` bound to zinder.
 6. Record the typed outcome in `settlement_ledger`. The confirmation poll and the chain-event

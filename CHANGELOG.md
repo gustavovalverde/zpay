@@ -67,12 +67,17 @@ versioning resumes at 1.0.0.
   payment is refused with `duplicate_settlement` on the x402 routes and HTTP 409
   `transaction_already_used` on `/zpay/v1/settle`. An x402 request without
   `zpayPaymentId` succeeds once per transaction, so send a new `zpayPaymentId` for
-  each purchase if you need to retry after a lost response. See
+  each purchase if you need to retry after a lost response. Send the transaction
+  to zpay before anyone broadcasts it, because another caller can claim a public
+  transaction first. See
   [what the merchant must check](docs/adrs/0011-zcash-x402-exact-binding.md#one-transaction-pays-for-one-payment).
 - An exact retry of a settled payment succeeds on both settle routes. It was
   refused as not prepared.
 - The first start upgrades the zpay store to schema version 5. An earlier zpay
-  cannot open it afterwards. Stop every zpay instance and back up the store first.
+  cannot open it afterwards. Stop every zpay instance and
+  [back up the store](docs/runbooks/railway-deploy.md#before-you-deploy-an-upgrade)
+  first. An old zpay left running on the upgraded store settles payments without
+  recording their transactions as used, so each can pay for a second purchase.
 
 ### Security
 
