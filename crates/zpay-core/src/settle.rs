@@ -526,13 +526,19 @@ fn matched_pczt_amount_zat(
         matched_amount_zat,
     )?;
 
-    for output in parsed_pczt.transparent().outputs() {
-        if output.user_address().is_some() {
-            return Err(PcztSettlementError::PaymentNotVerifiable {
-                reason: "transparent labelled outputs are not accepted by zcash exact yet"
-                    .to_owned(),
-            });
-        }
+    let transparent = parsed_pczt.transparent();
+    let has_transparent_label = transparent
+        .outputs()
+        .iter()
+        .any(|output| output.user_address().is_some())
+        || transparent
+            .pq_outputs()
+            .iter()
+            .any(|output| output.user_address().is_some());
+    if has_transparent_label {
+        return Err(PcztSettlementError::PaymentNotVerifiable {
+            reason: "transparent labelled outputs are not accepted by zcash exact yet".to_owned(),
+        });
     }
 
     Ok(matched_amount_zat)
