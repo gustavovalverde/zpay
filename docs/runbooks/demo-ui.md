@@ -13,10 +13,6 @@ The browser talks only to `zpay-demo` under `/demo/v1/*`. It never receives
 wallet seed material, DPoP private keys, issuer keys, access tokens, or signed
 transaction bytes.
 
-> **Payments do not complete on public Testnet.** Testnet runs NU8, which this
-> version does not support, so steps 4 and 5 fail there. See
-> [network upgrade support](../architecture/upstream-platform-binding.md#network-upgrade-support).
-
 ## Prerequisites
 
 Install local tools:

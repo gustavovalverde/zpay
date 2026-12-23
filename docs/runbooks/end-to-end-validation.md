@@ -12,11 +12,6 @@ Zcash lifecycle on testnet:
 For the embedded Zally signer and public Testnet endpoint, follow the
 [Zspend payment walkthrough](zspend-testnet-payment.md).
 
-> **Payments do not complete on public Testnet.** Testnet runs NU8, which this
-> version does not support, so the network rejects the signed transaction.
-> Steps 2 to 5 need a zpay release that supports NU8. See
-> [network upgrade support](../architecture/upstream-platform-binding.md#network-upgrade-support).
-
 ## Prerequisites
 
 Local tools:

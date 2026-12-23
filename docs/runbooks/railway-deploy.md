@@ -161,7 +161,9 @@ CNAME first, then flip `ZPAY_EXPECTED_HOST` and
 ## Rollback
 
 - **Dashboard restore.** Every deploy is in the service history;
-  restore the previous green one. Volume state is unchanged.
+  restore the previous green one. Volume state is unchanged, so check
+  [the zspend upgrade note](zspend-seed.md#before-you-upgrade) first: an
+  earlier zspend cannot use a wallet database that a later one migrated.
 - **Script with prior commit.** Check out the prior commit and re-run
   `./scripts/deploy-to-railway.sh <service>`. The deploy message
   carries `git rev-parse --short HEAD` (suffixed `+dirty` when the

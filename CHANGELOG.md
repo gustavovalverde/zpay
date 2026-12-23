@@ -15,12 +15,16 @@ versioning resumes at 1.0.0.
   zpay-runtime, zpay-testkit). x402 v2 routes return 501 pending Phase 4
   implementation; MPP routes are feature-gated off pending Phase 5.
 
+- NU8 support. NU8 is active on Mainnet from height 3,685,000 and on Testnet from
+  height 4,726,000. zspend signs transactions for NU8, and `/settle` and the x402
+  routes accept them. No payment on a public network has been tested with this
+  version.
+
 ### Known limitations
 
-- zpay and zspend cannot complete a payment on public Mainnet or Testnet. Both
-  networks run NU8 (Mainnet from height 3,685,000, Testnet from 4,726,000), and
-  the pinned zally and librustzcash releases support upgrades through NU7. Tip
-  reads, wallet sync, and confirmation tracking still work. See
+- From the NU8 heights, zspend can pay a Sapling address only from Sapling notes,
+  and it cannot pay an address whose only receiver is post-quantum. Use a unified
+  address with an Orchard receiver as `pay_to`. See
   [network upgrade support](docs/architecture/upstream-platform-binding.md#network-upgrade-support).
 
 ### Changed
@@ -43,6 +47,14 @@ versioning resumes at 1.0.0.
     queued, and fails with `BroadcastUnconfirmed` if the node does not accept it
     within 5 seconds. The transaction may still be mined.
   - Seeds are sealed with age 0.13. Seeds sealed by earlier builds still open.
+  - The first start migrates the wallet database, and you cannot go back to an
+    earlier build with it. Stop zspend and
+    [back up the wallet volume](docs/runbooks/zspend-seed.md#before-you-upgrade)
+    first.
+  - Network fees are lower: 2,000 zatoshis instead of 10,000 for a typical
+    shielded payment. Read the fee from the response instead of assuming it.
+- `POST /v1/payments/sign` returns HTTP 400 with `payment_request_invalid` when
+  zspend cannot pay the recipient address under the active network rules.
 
 ### Fixed
 

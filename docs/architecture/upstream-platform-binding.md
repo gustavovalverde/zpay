@@ -22,8 +22,8 @@ zpay depends on:
 | `zally-testkit` | tests | fixtures and mock chain sources. |
 
 Pin: workspace `Cargo.toml` pins one git rev for every zally crate, currently
-`10e1a27` (after release v0.3.0, on `zinder-client` 1.0).
-This revision provides payment-disclosure
+`5ac62fa` (after release v0.3.0, on `zinder-client` 1.0 and the NU8 crates).
+This revision provides NU8 signing, payment-disclosure
 production and verification, epoch-pinned native chain reads, separate
 visible and settled tip semantics, typed Zinder transaction submission, and a
 single-writer lock on each wallet database file.
@@ -83,27 +83,35 @@ and replaces a refused one on its own.
 ## librustzcash family
 
 zpay uses the released librustzcash cohort that the pinned zally revision
-resolves, pinned exactly in the workspace `Cargo.toml`: `zcash_keys 0.17.0`,
-`zcash_primitives 0.31.1`, `zcash_protocol 0.11.0`, `zcash_address 0.14.0`,
-`zcash_proofs 0.31.0`, `pczt 0.10.0`, `orchard 0.16.0`, `sapling-crypto 0.9`,
+resolves, pinned exactly in the workspace `Cargo.toml`: `zcash_keys 0.18.1`,
+`zcash_primitives 0.32.1`, `zcash_protocol 0.12.1`, `zcash_address 0.15.1`,
+`zcash_proofs 0.32.0`, `pczt 0.11.0`, `orchard 0.17.0`, `sapling-crypto 0.10`,
 and `zip32 0.3`. Advance the family together with zally so intra-workspace
 types stay coherent. There is no `[patch.crates-io]` section.
 
 ### Network upgrade support
 
-This cohort supports network upgrades through NU7. NU8 is active on Mainnet from
-height 3,685,000 and on Testnet from height 4,726,000. From those heights:
+zpay and zspend support network upgrades through NU8. NU8 is active on Mainnet
+from height 3,685,000 and on Testnet from height 4,726,000. These limits apply
+from those heights:
 
-- zspend and every other wallet built on the pinned zally sign for the NU7
-  consensus branch, so the network rejects the transaction. zspend does not
-  detect this, and the notes stay reserved until the transaction expires.
-- `/settle` and the x402 routes cannot parse a transaction signed for NU8.
-- `/zpay/v1/verify` cannot check a disclosure for a transaction mined under NU8.
+- **Sapling payees.** The network does not allow new value into the Sapling
+  pool (ZIP 219). zspend can pay a Sapling address only from Sapling notes.
+  Give each payee a unified address with an Orchard receiver as its `pay_to`.
+- **Post-quantum payees.** zspend cannot pay a unified address whose only
+  receiver is post-quantum. An address that also has an Orchard receiver works.
+- **Post-quantum outputs in x402.** The x402 routes refuse a PCZT that labels a
+  transparent or post-quantum output with a payment address.
+- **Payments signed before NU8.** The network cannot mine a transaction signed
+  for an earlier upgrade. zspend frees the notes when the transaction expires.
+  Prepare and sign the payment again.
 
-Chain tip reads, wallet sync, and confirmation tracking by transaction ID still
-work. Payments work on Regtest while NU8 is inactive. Payments on public
-networks need a zally release on a cohort that supports NU8
-(`zcash_protocol` 0.12 or later).
+zspend answers `payment_request_invalid` for a payee it cannot pay. It checks
+this before it signs, and the access token stays usable.
+
+Automated tests sign with a funded in-process wallet at an NU8 height and settle
+the transaction through zpay's routes with a test submitter. No payment on a
+public network has been tested with this version.
 
 ## Version-pinning policy
 

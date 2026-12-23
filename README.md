@@ -85,10 +85,7 @@ access comes from a [zinder](https://github.com/ZcashFoundation/zinder)
 1.0 stack you run separately: the compose file reaches its native gRPC
 endpoint as `http://zinder-testnet-index:9102` over a shared Docker network,
 and `ZPAY_CHAIN_SOURCE_URL` overrides the address. zinder 0.x servers are not
-supported. Payments do not complete on public Mainnet or Testnet, because this
-version does not support NU8 (see
-[network upgrade support](docs/architecture/upstream-platform-binding.md#network-upgrade-support)).
-Both networks in the file are `external: true` and belong
+supported. Both networks in the file are `external: true` and belong
 to whichever stack creates them first; for standalone use, comment out
 the `networks:` blocks as the file's header describes.
 
@@ -385,11 +382,10 @@ zpay sits next to two sibling projects in the Zcash agent stack:
   through its gRPC surface.
 
 zally is pinned by git rev and zinder-client by released version in
-`Cargo.toml`; bump the pin to promote upstream changes into zpay. The pinned line tracks Ironwood,
-the NU6.3 network upgrade: Zebra is the only full validator past
-activation, `/settle` parses both current transaction formats (v5 and
-v6) for upgrades through NU7, and zpay requires a zinder 1.0 server. See
-[upstream platform binding](docs/architecture/upstream-platform-binding.md).
+`Cargo.toml`; bump the pin to promote upstream changes into zpay. zpay
+supports network upgrades through NU8 and requires a zinder 1.0 server.
+Some Sapling and post-quantum addresses cannot be paid after NU8; see
+[network upgrade support](docs/architecture/upstream-platform-binding.md#network-upgrade-support).
 
 ## License
 
