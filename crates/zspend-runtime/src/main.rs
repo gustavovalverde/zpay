@@ -1699,6 +1699,14 @@ fn map_wallet_err(err: &zally_wallet::WalletError) -> ProblemResponse {
             "this wallet cannot pay the recipient address",
             format!("{reason}; ask the payee for a unified address with an Orchard receiver"),
         )),
+        zally_wallet::WalletError::ProposalRejected {
+            kind: ProposalRejectionKind::RecipientAddressExpired,
+            reason,
+        } => problem_response(ProblemDetail::not_retryable(
+            ProblemKind::PaymentRequestInvalid,
+            "the recipient address expires before the payment can be mined",
+            format!("{reason}; ask the payee for a current address"),
+        )),
         other => ProblemResponse::server_error(ProblemDetail::not_retryable(
             ProblemKind::NotReady,
             "wallet signing failed",
@@ -2085,10 +2093,11 @@ fn parse_network(raw: &str) -> Result<Network, StartupError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AmountWire, AppState, ExpiresAtWire, PaymentRequest, ProblemResponse, RevocationStore,
-        SIGNED_PAYLOAD_FORMAT_WIRE_LITERAL, SignPaymentResponse, SignedPayloadWire,
-        WalletSyncPhase, WalletSyncScanStatus, WalletSyncSnapshot, WalletSyncState, WireNetwork,
-        WireNetworkOut, build_router, parse_network, readyz_state, recompute_intent_hash,
+        AmountWire, AppState, ExpiresAtWire, PaymentRequest, ProblemResponse,
+        ProposalRejectionKind, RevocationStore, SIGNED_PAYLOAD_FORMAT_WIRE_LITERAL,
+        SignPaymentResponse, SignedPayloadWire, WalletError, WalletSyncPhase, WalletSyncScanStatus,
+        WalletSyncSnapshot, WalletSyncState, WireNetwork, WireNetworkOut, build_router,
+        map_wallet_err, parse_network, readyz_state, recompute_intent_hash,
     };
     use crate::bootstrap::{BootstrapInputs, ChainSourceFactory, bootstrap};
     use crate::facilitator_fixture::{FacilitatorFixture, PAY_TO};
@@ -3191,6 +3200,23 @@ mod tests {
             "a refused recipient must not consume the access-token jti",
         );
         Ok(())
+    }
+
+    #[test]
+    fn expired_recipient_address_is_an_invalid_request() {
+        let response = map_wallet_err(&WalletError::ProposalRejected {
+            kind: ProposalRejectionKind::RecipientAddressExpired,
+            reason: "payment 0: the address expired at height 100".to_owned(),
+        })
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            !response
+                .headers()
+                .contains_key(axum::http::header::RETRY_AFTER),
+            "an expired address stays expired, so the client must not retry",
+        );
     }
 
     /// Prepares a payment with `facilitator` and signs it with a funded wallet.

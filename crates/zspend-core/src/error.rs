@@ -27,8 +27,9 @@ use serde::{Deserialize, Serialize};
 #[non_exhaustive]
 pub enum ProblemKind {
     /// The submitted `payment_request` failed scheme-specific parsing or
-    /// canonicalization, or its recipient is an address the wallet cannot pay
-    /// under the active network rules. Not retryable: identical input fails again.
+    /// canonicalization, or its recipient is an address the wallet cannot pay:
+    /// the active network rules forbid it, or the address expires before the
+    /// payment does. Not retryable: identical input fails again.
     PaymentRequestInvalid,
     /// The recomputed `intent_hash` did not match the RAR entry; the caller
     /// must request a new authorization that matches the parsed tuple.
