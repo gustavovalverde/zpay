@@ -6950,10 +6950,13 @@ dependencies = [
 name = "zpay-store"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "libsql",
  "tempfile",
  "tokio",
  "tracing",
+ "zally-chain",
+ "zally-core",
  "zpay-core",
 ]
 

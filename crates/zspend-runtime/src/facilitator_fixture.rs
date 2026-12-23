@@ -1,17 +1,20 @@
 //! An in-process zpay facilitator for tests that settle what zspend signs.
 //!
 //! It serves zpay's real routers over in-memory stores. Only the chain is a
-//! fixture: a fixed tip and a submitter that accepts and records transactions.
+//! fixture: a fixed tip and a submitter that accepts and records transactions, and
+//! that lets concurrent requests overlap while they broadcast.
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt as _;
 use serde_json::json;
 use tower::ServiceExt as _;
-use zally_core::Network;
+use zally_chain::{SubmitOutcome, Submitter, SubmitterError};
+use zally_core::{Network, TxId};
 use zally_testkit::{MockSubmitter, MockSubmitterHandle};
 use zcash_payment_disclosure::PaymentDisclosure;
 use zpay_core::accepts::{AcceptsEntry, PayeeRegistry};
@@ -71,6 +74,22 @@ impl DisclosureFetcher for UnusedFetcher {
     }
 }
 
+/// Suspends each broadcast once, so requests joined on one task all reach the
+/// chain before any of them records its outcome.
+struct OverlappingSubmitter(MockSubmitter);
+
+#[async_trait]
+impl Submitter for OverlappingSubmitter {
+    fn network(&self) -> Network {
+        self.0.network()
+    }
+
+    async fn submit(&self, raw_tx: &[u8]) -> Result<SubmitOutcome, SubmitterError> {
+        tokio::task::yield_now().await;
+        self.0.submit(raw_tx).await
+    }
+}
+
 /// zpay's lifecycle and x402 routes for one Testnet payee.
 pub(crate) struct FacilitatorFixture {
     lifecycle: Router,
@@ -95,13 +114,16 @@ impl FacilitatorFixture {
                 merchant_requires_verify: false,
             }],
         );
-        let submitter = MockSubmitter::accepting(Network::Testnet);
+        let submitter =
+            MockSubmitter::accepting(Network::Testnet).with_tx_id_derivation(|raw_tx| {
+                zally_chain::parse_transaction_id(raw_tx).unwrap_or(TxId::from_bytes([0; 32]))
+            });
         let submitter_handle = submitter.handle();
         let state = AppState::new(
             Arc::new(PreparedTxCache::new()),
             Arc::new(SettlementLedger::new()),
             Arc::new(payees),
-            Arc::new(submitter),
+            Arc::new(OverlappingSubmitter(submitter)),
             Arc::new(UnusedVerifier),
             Arc::new(PaymentEventHub::default()),
             Arc::new(FixedTip(tip_height)),
@@ -153,10 +175,11 @@ impl FacilitatorFixture {
         self.post_lifecycle("/settle", &body).await
     }
 
-    /// `POST /settle` on the official x402 router.
+    /// `POST /settle` on the official x402 router. `None` omits `zpayPaymentId`,
+    /// as a merchant that does not call `/prepare` does.
     pub(crate) async fn settle_x402(
         &self,
-        payment_id: &str,
+        payment_id: Option<&str>,
         pczt_base64: &str,
     ) -> Result<X402SettleResponse, FixtureError> {
         self.post_x402("/settle", payment_id, pczt_base64).await
@@ -165,7 +188,7 @@ impl FacilitatorFixture {
     /// `POST /verify` on the official x402 router.
     pub(crate) async fn verify_x402(
         &self,
-        payment_id: &str,
+        payment_id: Option<&str>,
         pczt_base64: &str,
     ) -> Result<X402VerifyResponse, FixtureError> {
         self.post_x402("/verify", payment_id, pczt_base64).await
@@ -174,7 +197,7 @@ impl FacilitatorFixture {
     async fn post_x402<R: serde::de::DeserializeOwned>(
         &self,
         path: &str,
-        payment_id: &str,
+        payment_id: Option<&str>,
         pczt_base64: &str,
     ) -> Result<R, FixtureError> {
         let resource = ResourceInfo {
@@ -185,15 +208,23 @@ impl FacilitatorFixture {
             tags: Vec::new(),
             icon_url: None,
         };
-        let request = build_x402_pczt_facilitator_request(X402PcztPayment {
+        let mut request = build_x402_pczt_facilitator_request(X402PcztPayment {
             network: Network::Testnet,
             recipient: PAY_TO,
             amount_zat: self.amount_zat,
             payment_timeout_seconds: VALIDITY_SECONDS,
-            payment_id,
+            payment_id: payment_id.unwrap_or_default(),
             resource: &resource,
             pczt_base64,
         });
+        if payment_id.is_none() {
+            for requirements in [
+                &mut request.payment_requirements,
+                &mut request.payment_payload.accepted,
+            ] {
+                requirements.extra.remove("zpayPaymentId");
+            }
+        }
         let request = Request::post(path)
             .header("content-type", "application/json")
             .body(Body::from(serde_json::to_vec(&request)?))?;

@@ -168,6 +168,10 @@ CNAME first, then flip `ZPAY_EXPECTED_HOST` and
   `./scripts/deploy-to-railway.sh <service>`. The deploy message
   carries `git rev-parse --short HEAD` (suffixed `+dirty` when the
   tree has uncommitted changes) so the history stays readable.
+- **zpay store.** An earlier zpay does not start on a store that a later one
+  upgraded. Restore the zpay volume backup you made before the upgrade as well.
+  That backup does not know the transactions settled since, so check for repeated
+  transaction IDs before you release goods.
 
 ## Healthcheck shape
 

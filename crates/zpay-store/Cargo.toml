@@ -20,6 +20,9 @@ tracing.workspace = true
 zpay-core = { workspace = true, default-features = false }
 
 [dev-dependencies]
+async-trait.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+zally-chain.workspace = true
+zally-core.workspace = true
 zpay-core = { workspace = true, features = ["in_memory"] }

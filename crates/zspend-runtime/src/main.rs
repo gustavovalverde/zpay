@@ -2121,6 +2121,7 @@ mod tests {
     use zcash_primitives::transaction::Transaction;
     use zcash_protocol::consensus::NetworkType;
     use zpay_core::prepare::Preparation;
+    use zpay_core::types::PaymentId;
     use zspend_core::{ProblemDetail, ProblemKind, SigningPolicy};
 
     #[test]
@@ -3247,7 +3248,7 @@ mod tests {
             .ok_or("no signed bytes")?;
 
         let settled = facilitator
-            .settle_x402(&preparation.payment_id.0, pczt_base64)
+            .settle_x402(Some(&preparation.payment_id.0), pczt_base64)
             .await?;
 
         assert!(settled.success, "{:?}", settled.error_reason);
@@ -3258,6 +3259,105 @@ mod tests {
         let submitted = facilitator.submitted_bytes();
         assert_eq!(submitted.len(), 1);
         assert_eq!(signed_branch(&submitted[0])?, BranchId::Nu8);
+        Ok(())
+    }
+
+    /// Signs one payment that both returned preparations could claim: they share
+    /// the payee, the amount, and the expiry height.
+    async fn sign_for_two_preparations(
+        facilitator: &FacilitatorFixture,
+    ) -> Result<(PaymentId, PaymentId, String), Box<dyn std::error::Error>> {
+        let (preparation, wire) = prepare_and_sign(facilitator).await?;
+        let other = facilitator.prepare().await?;
+        assert_ne!(preparation.payment_id, other.payment_id);
+        assert_eq!(preparation.expiry_height, other.expiry_height);
+        let pczt_base64 = wire["signed_payload"]["bytes"]
+            .as_str()
+            .ok_or("no signed bytes")?;
+        Ok((
+            preparation.payment_id,
+            other.payment_id,
+            pczt_base64.to_owned(),
+        ))
+    }
+
+    #[tokio::test]
+    async fn one_transaction_settles_one_x402_payment() -> Result<(), Box<dyn std::error::Error>> {
+        let facilitator = FacilitatorFixture::new(WALLET_BIRTHDAY + 13, 50_000_000)?;
+        let (paid, unpaid, pczt) = sign_for_two_preparations(&facilitator).await?;
+
+        let settled = facilitator.settle_x402(Some(&paid.0), &pczt).await?;
+        assert!(settled.success, "{:?}", settled.error_reason);
+
+        let replayed = facilitator.settle_x402(Some(&unpaid.0), &pczt).await?;
+        assert!(!replayed.success);
+        assert_eq!(
+            replayed.error_reason.as_deref(),
+            Some("duplicate_settlement")
+        );
+        assert_eq!(replayed.transaction, settled.transaction);
+        let raw_tx = facilitator.submitted_bytes().remove(0);
+        let (status, problem) = facilitator.settle(&unpaid.0, &raw_tx).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+        assert_eq!(problem["kind"], "transaction_already_used");
+
+        let retried = facilitator.settle_x402(Some(&paid.0), &pczt).await?;
+        assert!(retried.success, "{:?}", retried.error_reason);
+        assert_eq!(retried.transaction, settled.transaction);
+        let (status, retried) = facilitator.settle(&paid.0, &raw_tx).await?;
+        assert_eq!(status, StatusCode::OK, "{retried}");
+        assert_eq!(facilitator.submitted_bytes().len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_transaction_settles_one_unidentified_x402_request()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let facilitator = FacilitatorFixture::new(WALLET_BIRTHDAY + 13, 50_000_000)?;
+        let (_, _, pczt) = sign_for_two_preparations(&facilitator).await?;
+
+        let settled = facilitator.settle_x402(None, &pczt).await?;
+        assert!(settled.success, "{:?}", settled.error_reason);
+        let verified = facilitator.verify_x402(None, &pczt).await?;
+        assert!(!verified.is_valid);
+        assert_eq!(
+            verified.invalid_reason.as_deref(),
+            Some("duplicate_settlement")
+        );
+        let replayed = facilitator.settle_x402(None, &pczt).await?;
+        assert!(!replayed.success);
+        assert_eq!(
+            replayed.error_reason.as_deref(),
+            Some("duplicate_settlement")
+        );
+        assert_eq!(replayed.transaction, settled.transaction);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn concurrent_x402_requests_settle_one_transaction_once()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let facilitator = FacilitatorFixture::new(WALLET_BIRTHDAY + 13, 50_000_000)?;
+        let (first, second, pczt) = sign_for_two_preparations(&facilitator).await?;
+        let identified = tokio::join!(
+            facilitator.settle_x402(Some(&first.0), &pczt),
+            facilitator.settle_x402(Some(&second.0), &pczt),
+        );
+        let facilitator = FacilitatorFixture::new(WALLET_BIRTHDAY + 13, 50_000_000)?;
+        let unidentified = tokio::join!(
+            facilitator.settle_x402(None, &pczt),
+            facilitator.settle_x402(None, &pczt),
+        );
+
+        for (first, second) in [identified, unidentified] {
+            let settlements = [first?, second?];
+            let refused: Vec<_> = settlements
+                .iter()
+                .filter(|settlement| !settlement.success)
+                .map(|settlement| settlement.error_reason.as_deref())
+                .collect();
+            assert_eq!(refused, [Some("duplicate_settlement")], "{settlements:?}");
+        }
         Ok(())
     }
 
@@ -3346,7 +3446,7 @@ mod tests {
 
         let forged = URL_SAFE_NO_PAD.encode(forged);
         let verified = facilitator
-            .verify_x402(&preparation.payment_id.0, &forged)
+            .verify_x402(Some(&preparation.payment_id.0), &forged)
             .await?;
         assert!(!verified.is_valid);
         assert_eq!(
@@ -3354,7 +3454,7 @@ mod tests {
             Some("zcash_exact_pczt_not_verifiable")
         );
         let settled = facilitator
-            .settle_x402(&preparation.payment_id.0, &forged)
+            .settle_x402(Some(&preparation.payment_id.0), &forged)
             .await?;
         assert!(!settled.success);
         assert_eq!(

@@ -50,10 +50,13 @@ use zpay_core::chain_status::ChainStatusCache;
 use zpay_core::disclosure_fetcher::DisclosureFetcher;
 use zpay_core::prepare::{PrepareError, PrepareRequest, PreparedTxStore, propose};
 use zpay_core::settle::{
-    PcztSettlementOutcome, PcztSettlementRequest, SettleError, SettleRequest,
-    broadcast_verified_pczt_settlement, submit_settlement, verify_pczt_settlement,
+    DUPLICATE_SETTLEMENT_REASON, PcztSettlementError, PcztSettlementOutcome, PcztSettlementRequest,
+    SettleError, SettleRequest, VerifiedPcztSettlement, broadcast_verified_pczt_settlement,
+    find_recorded_settlement, submit_settlement, verify_pczt_settlement,
 };
-use zpay_core::status::{SettlementLedgerEntry, SettlementLedgerStore, lookup_payment_status};
+use zpay_core::status::{
+    PaymentStatus, SettlementLedgerEntry, SettlementLedgerStore, lookup_payment_status,
+};
 use zpay_core::tip::{ChainTip, ChainTipOracle, TipError};
 use zpay_core::types::{PayeeId, PaymentId, PaymentNetwork, Zatoshis};
 use zpay_core::verify::{PaymentDisclosureVerifier, VerifyError, VerifyRequest, verify};
@@ -529,7 +532,15 @@ where
                 });
             }
         };
-        match verify_pczt_settlement(&settlement_request) {
+        let verification = match verify_pczt_settlement(&settlement_request) {
+            Ok(verified) => {
+                check_transaction_is_open(&request, &verified.transaction_id, state.ledger.as_ref())
+                    .await
+                    .map(|()| verified)
+            }
+            Err(err) => Err(err.reason_code()),
+        };
+        match verification {
             Ok(verified) => {
                 let mut extra = zcash_exact::response_extensions(&request);
                 extra.insert(
@@ -547,9 +558,9 @@ where
                     extra,
                 })
             }
-            Err(err) => json_ok(&X402VerifyResponse {
+            Err(invalid_reason) => json_ok(&X402VerifyResponse {
                 is_valid: false,
-                invalid_reason: Some(err.reason_code().to_owned()),
+                invalid_reason: Some(invalid_reason.to_owned()),
                 payer: None,
                 extra: zcash_exact::response_extensions(&request),
             }),
@@ -582,73 +593,201 @@ where
         ) {
             break 'response limited;
         }
-        if let Some(error_reason) = x402_request_invalid_reason(&request) {
-            break 'response x402_settle_failure_response(&request, error_reason);
-        }
-        let settlement_request = match zcash_exact::settlement_request(&request) {
-            Ok(settlement_request) => settlement_request,
-            Err(error_reason) => {
-                break 'response x402_settle_failure_response(&request, error_reason);
-            }
-        };
-        let prepared_settlement = match find_prepared_x402_settlement(
+        settle_x402_payment(
             &request,
-            &settlement_request,
-            state.prepared_store.as_ref(),
-        )
-        .await
-        {
-            Ok(prepared_settlement) => prepared_settlement,
-            Err(error_reason) => {
-                break 'response x402_settle_failure_response(&request, error_reason);
-            }
-        };
-        let verified = match verify_pczt_settlement(&settlement_request) {
-            Ok(verified) => verified,
-            Err(err) => break 'response x402_settle_failure_response(&request, err.reason_code()),
-        };
-        if let Some(prepared) = &prepared_settlement
-            && verified.expiry_height != prepared.expiry_height
-        {
-            break 'response x402_settle_failure_response(&request, "zpay_payment_expiry_mismatch");
-        }
-        match broadcast_verified_pczt_settlement(
-            &settlement_request,
-            verified,
             state.chain.as_ref(),
+            &LifecycleSinks {
+                prepared_store: state.prepared_store.as_ref(),
+                ledger: state.ledger.as_ref(),
+                events: state.events.as_ref(),
+                finality_depth: state.finality_depth,
+                chain_status: state.chain_status.as_ref(),
+            },
         )
         .await
-        {
-            Ok(outcome) => {
-                metrics::counter!(
-                    "zpay_broadcast_outcomes_total",
-                    "kind" => broadcast_kind_label(&outcome.broadcast_outcome),
-                )
-                .increment(1);
-                let extensions = x402_settle_response_extensions(
-                    &request,
-                    prepared_settlement,
-                    &outcome,
-                    LifecycleSinks {
-                        prepared_store: state.prepared_store.as_ref(),
-                        ledger: state.ledger.as_ref(),
-                        events: state.events.as_ref(),
-                        finality_depth: state.finality_depth,
-                        chain_status: state.chain_status.as_ref(),
-                    },
-                )
-                .await;
-                x402_settle_success_response(&request, outcome, extensions)
-            }
-            Err(err) => x402_settle_failure_response(&request, err.reason_code()),
-        }
     };
     record_request_metric("x402_settle", &response);
     response
 }
 
+async fn settle_x402_payment<C, P, L>(
+    request: &FacilitatorRequest,
+    chain: &C,
+    sinks: &LifecycleSinks<'_, P, L>,
+) -> Response
+where
+    C: Submitter + ?Sized,
+    P: PreparedTxStore + ?Sized,
+    L: SettlementLedgerStore + ?Sized,
+{
+    if let Some(error_reason) = x402_request_invalid_reason(request) {
+        return x402_settle_failure_response(request, error_reason);
+    }
+    let settlement_request = match zcash_exact::settlement_request(request) {
+        Ok(settlement_request) => settlement_request,
+        Err(error_reason) => return x402_settle_failure_response(request, error_reason),
+    };
+    let lifecycle = match find_x402_lifecycle(request, &settlement_request, sinks).await {
+        Ok(lifecycle) => lifecycle,
+        Err(error_reason) => return x402_settle_failure_response(request, error_reason),
+    };
+    let verified = match verify_pczt_settlement(&settlement_request) {
+        Ok(verified) => verified,
+        Err(err) => return x402_settle_failure_response(request, err.reason_code()),
+    };
+    let prepared_settlement = match lifecycle {
+        X402Lifecycle::Untracked => None,
+        X402Lifecycle::Prepared(prepared) => Some(prepared),
+        X402Lifecycle::Settled(payment_id) => {
+            return x402_settle_retry_response(
+                request,
+                &payment_id,
+                &settlement_request,
+                verified,
+                sinks,
+            )
+            .await;
+        }
+    };
+    if let Some(prepared) = &prepared_settlement
+        && verified.expiry_height != prepared.expiry_height
+    {
+        return x402_settle_failure_response(request, "zpay_payment_expiry_mismatch");
+    }
+    match broadcast_verified_pczt_settlement(
+        &settlement_request,
+        verified,
+        prepared_settlement
+            .as_ref()
+            .map(|prepared| &prepared.payment_id),
+        sinks.ledger,
+        chain,
+    )
+    .await
+    {
+        Ok(outcome) => {
+            metrics::counter!(
+                "zpay_broadcast_outcomes_total",
+                "kind" => broadcast_kind_label(&outcome.broadcast_outcome),
+            )
+            .increment(1);
+            let extensions =
+                x402_settle_response_extensions(request, prepared_settlement, &outcome, sinks)
+                    .await;
+            x402_settle_success_response(request, outcome, extensions)
+        }
+        Err(PcztSettlementError::TransactionAlreadyUsed { transaction_id }) => {
+            x402_duplicate_settlement_response(request, transaction_id)
+        }
+        Err(err) => x402_settle_failure_response(request, err.reason_code()),
+    }
+}
+
+/// Refuse a transaction that already pays for something other than `request`.
+///
+/// Advisory: only the claim taken at settle is atomic.
+async fn check_transaction_is_open<L>(
+    request: &FacilitatorRequest,
+    transaction_id: &str,
+    ledger: &L,
+) -> Result<(), &'static str>
+where
+    L: SettlementLedgerStore + ?Sized,
+{
+    let payment_id = zcash_exact::zpay_payment_id(&request.payment_requirements)?;
+    let claim = ledger
+        .find_transaction_claim(transaction_id)
+        .await
+        .map_err(|_| "zpay_payment_ledger_unavailable")?;
+    if claim.is_none_or(|claim| claim.is_open_to(payment_id.as_ref())) {
+        Ok(())
+    } else {
+        Err(DUPLICATE_SETTLEMENT_REASON)
+    }
+}
+
+/// Answer a retry of a payment that already settled, without broadcasting again.
+///
+/// Succeeds only for the transaction, recipient, and amount that settled it, and
+/// not after the transaction expired unmined.
+async fn x402_settle_retry_response<P, L>(
+    request: &FacilitatorRequest,
+    payment_id: &PaymentId,
+    settlement_request: &PcztSettlementRequest,
+    verified: VerifiedPcztSettlement,
+    sinks: &LifecycleSinks<'_, P, L>,
+) -> Response
+where
+    P: PreparedTxStore + ?Sized,
+    L: SettlementLedgerStore + ?Sized,
+{
+    let recorded = async {
+        let entry =
+            find_recorded_settlement(payment_id, &verified.transaction_id, sinks.ledger).await?;
+        let claim = sinks
+            .ledger
+            .find_transaction_claim(&verified.transaction_id)
+            .await?;
+        let snapshot = lookup_payment_status(
+            payment_id,
+            sinks.prepared_store,
+            sinks.ledger,
+            sinks.finality_depth,
+            sinks.chain_status.load(),
+        )
+        .await?;
+        let is_same_payment = claim.is_some_and(|claim| {
+            claim.is_open_to(Some(payment_id))
+                && claim.pay_to.as_ref() == Some(&settlement_request.pay_to)
+        }) && snapshot.status != PaymentStatus::Expired;
+        Ok::<_, zpay_core::store::StoreError>(
+            entry.filter(|entry| {
+                is_same_payment && entry.amount_zat == settlement_request.amount_zat
+            }),
+        )
+    }
+    .await;
+    match recorded {
+        Ok(Some(entry)) => {
+            let mut extensions = zcash_exact::response_extensions(request);
+            extensions.insert(
+                "expiryHeight".to_owned(),
+                serde_json::json!(verified.expiry_height),
+            );
+            extensions.insert(
+                zcash_exact::ZPAY_PAYMENT_ID_EXTENSION.to_owned(),
+                serde_json::json!(payment_id.to_string()),
+            );
+            let outcome = PcztSettlementOutcome {
+                broadcast_outcome: entry.broadcast_outcome,
+                transaction_id: verified.transaction_id,
+                expiry_height: verified.expiry_height,
+            };
+            x402_settle_success_response(request, outcome, extensions)
+        }
+        Ok(None) => x402_settle_failure_response(request, "zpay_payment_not_prepared"),
+        Err(_) => x402_settle_failure_response(request, "zpay_payment_ledger_unavailable"),
+    }
+}
+
 fn x402_settle_failure_response(request: &FacilitatorRequest, error_reason: &str) -> Response {
+    json_ok(&x402_settle_failure(request, error_reason))
+}
+
+/// Names the transaction, so a merchant that lost the first response can find
+/// the order it already paid for.
+fn x402_duplicate_settlement_response(
+    request: &FacilitatorRequest,
+    transaction_id: String,
+) -> Response {
     json_ok(&X402SettleResponse {
+        transaction: Some(transaction_id),
+        ..x402_settle_failure(request, DUPLICATE_SETTLEMENT_REASON)
+    })
+}
+
+fn x402_settle_failure(request: &FacilitatorRequest, error_reason: &str) -> X402SettleResponse {
+    X402SettleResponse {
         success: false,
         error_reason: Some(error_reason.to_owned()),
         payer: None,
@@ -656,7 +795,7 @@ fn x402_settle_failure_response(request: &FacilitatorRequest, error_reason: &str
         network: request.payment_requirements.network.clone(),
         amount: request.payment_requirements.amount.clone(),
         extensions: zcash_exact::response_extensions(request),
-    })
+    }
 }
 
 fn x402_settle_success_response(
@@ -696,6 +835,16 @@ fn x402_request_invalid_reason(request: &FacilitatorRequest) -> Option<&'static 
     zcash_exact::request_invalid_reason(request)
 }
 
+/// What zpay knows about the payment an x402 settle request names.
+enum X402Lifecycle {
+    /// The request carries no `zpayPaymentId`.
+    Untracked,
+    /// The payment is prepared and awaits settlement.
+    Prepared(PreparedX402Settlement),
+    /// The payment already settled, so only an exact retry can succeed.
+    Settled(PaymentId),
+}
+
 struct PreparedX402Settlement {
     payment_id: PaymentId,
     expiry_height: u32,
@@ -719,7 +868,7 @@ async fn x402_settle_response_extensions<P, L>(
     request: &FacilitatorRequest,
     prepared_settlement: Option<PreparedX402Settlement>,
     outcome: &PcztSettlementOutcome,
-    sinks: LifecycleSinks<'_, P, L>,
+    sinks: &LifecycleSinks<'_, P, L>,
 ) -> std::collections::BTreeMap<String, serde_json::Value>
 where
     P: PreparedTxStore + ?Sized,
@@ -766,29 +915,43 @@ where
     extensions
 }
 
-async fn find_prepared_x402_settlement<P>(
+async fn find_x402_lifecycle<P, L>(
     request: &FacilitatorRequest,
     settlement_request: &PcztSettlementRequest,
-    prepared_store: &P,
-) -> Result<Option<PreparedX402Settlement>, &'static str>
+    sinks: &LifecycleSinks<'_, P, L>,
+) -> Result<X402Lifecycle, &'static str>
 where
     P: PreparedTxStore + ?Sized,
+    L: SettlementLedgerStore + ?Sized,
 {
     let Some(payment_id) = zcash_exact::zpay_payment_id(&request.payment_requirements)? else {
-        return Ok(None);
+        return Ok(X402Lifecycle::Untracked);
     };
-    let prepared = prepared_store
+    let Some(prepared) = sinks
+        .prepared_store
         .find_by_payment_id(&payment_id)
         .await
         .map_err(|_| "zpay_payment_store_unavailable")?
-        .ok_or("zpay_payment_not_prepared")?;
+    else {
+        let is_settled = sinks
+            .ledger
+            .find(&payment_id)
+            .await
+            .map_err(|_| "zpay_payment_ledger_unavailable")?
+            .is_some_and(|entry| entry.broadcast_outcome.is_success());
+        return if is_settled {
+            Ok(X402Lifecycle::Settled(payment_id))
+        } else {
+            Err("zpay_payment_not_prepared")
+        };
+    };
     let has_matching_network = prepared.network == settlement_request.network;
     let has_matching_amount = prepared.amount_zat == settlement_request.amount_zat;
     let has_matching_recipient = prepared.recipient_unified_address == settlement_request.pay_to;
     if !(has_matching_network && has_matching_amount && has_matching_recipient) {
         return Err("zpay_payment_requirements_mismatch");
     }
-    Ok(Some(PreparedX402Settlement {
+    Ok(X402Lifecycle::Prepared(PreparedX402Settlement {
         payment_id,
         expiry_height: prepared.preparation.expiry_height,
         payee_id: prepared.payee_id.clone(),
@@ -1360,6 +1523,13 @@ fn settle_error_response(err: &SettleError) -> Response {
             "Forbidden",
             "dpop_mismatch",
             "settle was signed with a different DPoP key than prepare",
+            false,
+        ),
+        SettleError::TransactionAlreadyUsed { .. } => problem_response(
+            StatusCode::CONFLICT,
+            "Conflict",
+            "transaction_already_used",
+            "the transaction already belongs to another payment; sign a new transaction",
             false,
         ),
         SettleError::Storage(_) => problem_response(

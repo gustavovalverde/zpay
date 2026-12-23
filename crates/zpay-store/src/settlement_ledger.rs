@@ -3,7 +3,9 @@
 use libsql::params;
 
 use zpay_core::broadcast::BroadcastOutcome;
-use zpay_core::status::{SettlementLedgerEntry, SettlementLedgerStore, SuccessKindRow};
+use zpay_core::status::{
+    SettlementLedgerEntry, SettlementLedgerStore, SuccessKindRow, TransactionClaim,
+};
 use zpay_core::store::StoreError;
 use zpay_core::types::{PayeeId, PaymentId, Zatoshis};
 
@@ -291,6 +293,96 @@ impl SettlementLedgerStore for LibsqlSettlementLedgerStore {
             downgraded.push(PaymentId(payment_id));
         }
         Ok(downgraded)
+    }
+
+    async fn claim_transaction(&self, claim: TransactionClaim) -> Result<bool, StoreError> {
+        self.connection
+            .execute(
+                "INSERT INTO transaction_claim (\
+                    transaction_id, payment_id, pay_to, claimed_at_unix_seconds\
+                ) VALUES (?, ?, ?, ?) \
+                ON CONFLICT(transaction_id) DO NOTHING",
+                params![
+                    claim.transaction_id.clone(),
+                    claim
+                        .payment_id
+                        .as_ref()
+                        .map(|payment_id| payment_id.0.clone()),
+                    claim.pay_to,
+                    claim.claimed_at_unix_seconds,
+                ],
+            )
+            .await
+            .map_err(|error| StoreConnection::to_store_error(&error))?;
+        // A claim never changes hands and is never deleted, so this read sees
+        // the owner that the insert settled on.
+        let holder = self
+            .find_transaction_claim(&claim.transaction_id)
+            .await?
+            .ok_or_else(|| StoreError::Unavailable {
+                reason: "transaction claim missing after insert".to_owned(),
+            })?;
+        Ok(holder.is_open_to(claim.payment_id.as_ref()))
+    }
+
+    async fn find_transaction_claim(
+        &self,
+        transaction_id: &str,
+    ) -> Result<Option<TransactionClaim>, StoreError> {
+        let mut rows = self
+            .connection
+            .query(
+                "SELECT payment_id, pay_to, claimed_at_unix_seconds, is_credited \
+                FROM transaction_claim WHERE transaction_id = ?",
+                params![transaction_id],
+            )
+            .await
+            .map_err(|error| StoreConnection::to_store_error(&error))?;
+        let Some(row) = rows
+            .next()
+            .await
+            .map_err(|error| StoreConnection::to_store_error(&error))?
+        else {
+            return Ok(None);
+        };
+        let malformed = |error: libsql::Error| StoreError::RowMalformed {
+            reason: format!("transaction_claim read failed: {error}"),
+        };
+        Ok(Some(TransactionClaim {
+            transaction_id: transaction_id.to_owned(),
+            payment_id: row
+                .get::<Option<String>>(0)
+                .map_err(malformed)?
+                .map(PaymentId),
+            pay_to: row.get(1).map_err(malformed)?,
+            claimed_at_unix_seconds: row.get(2).map_err(malformed)?,
+            is_credited: row.get::<i64>(3).map_err(malformed)? != 0,
+        }))
+    }
+
+    async fn credit_unidentified_claim(&self, transaction_id: &str) -> Result<bool, StoreError> {
+        // RETURNING, not the affected-row count: concurrent statements share
+        // the connection, and its change counter with it.
+        let mut rows = self
+            .connection
+            .query(
+                "UPDATE transaction_claim SET is_credited = 1 \
+                WHERE transaction_id = ? AND payment_id IS NULL AND is_credited = 0 \
+                RETURNING transaction_id",
+                params![transaction_id],
+            )
+            .await
+            .map_err(|error| StoreConnection::to_store_error(&error))?;
+        let mut is_first_credit = false;
+        while rows
+            .next()
+            .await
+            .map_err(|error| StoreConnection::to_store_error(&error))?
+            .is_some()
+        {
+            is_first_credit = true;
+        }
+        Ok(is_first_credit)
     }
 }
 

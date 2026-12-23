@@ -28,8 +28,13 @@
 //! [`crate::verify`] surface, which consumes a ZIP-311 payment
 //! disclosure that only the sender can construct. See ADR-0006.
 //!
+//! One transaction pays for at most one payment. Both settle paths claim the
+//! transaction id for the payment before they broadcast, and the claim is
+//! never released. See ADR-0011.
+//!
 //! The settle path is fire-once: a successful broadcast removes the
-//! cached preparation so a second call returns
+//! cached preparation, so a second call with the same transaction returns
+//! the recorded outcome and any other transaction returns
 //! [`SettleError::PreparationNotFound`]. Failed broadcasts leave the
 //! preparation in cache so the agent can retry the wallet step without
 //! re-preparing.
@@ -37,13 +42,13 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use zally_chain::parse_transaction_expiry_height;
+use zally_chain::{parse_transaction_expiry_height, parse_transaction_id};
 use zally_pczt::{Extractor, PcztBytes};
 
 use crate::broadcast::BroadcastOutcome;
 use crate::pczt_payment::matched_pczt_amount_zat;
 use crate::prepare::{PROTOCOL_MEMO_VERSION, PreparedTxStore};
-use crate::status::{SettlementLedgerEntry, SettlementLedgerStore};
+use crate::status::{SettlementLedgerEntry, SettlementLedgerStore, TransactionClaim};
 use crate::store::StoreError;
 use crate::types::{PaymentId, PaymentNetwork, WatchId, Zatoshis};
 
@@ -68,7 +73,8 @@ pub struct SettlementOutcome {
     pub watch_id: Option<WatchId>,
 }
 
-/// Input to [`verify_pczt_settlement`] and [`submit_pczt_settlement`].
+/// Input to [`verify_pczt_settlement`] and
+/// [`broadcast_verified_pczt_settlement`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PcztSettlementRequest {
     /// Zcash network selected by the x402 payment requirements.
@@ -92,7 +98,7 @@ pub struct VerifiedPcztSettlement {
     pub expiry_height: u32,
 }
 
-/// Output of [`submit_pczt_settlement`].
+/// Output of [`broadcast_verified_pczt_settlement`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PcztSettlementOutcome {
     /// Categorical outcome of the broadcast attempt.
@@ -168,11 +174,22 @@ pub enum SettleError {
     /// agent attempted to settle a preparation it did not own.
     #[error("DPoP key mismatch: prepared by a different agent")]
     DpopMismatch,
+    /// The transaction already belongs to another payment. Retry posture:
+    /// `not_retryable`; the wallet must sign a new transaction.
+    #[error("transaction {transaction_id} already belongs to another payment")]
+    TransactionAlreadyUsed {
+        /// Hex-encoded ZIP-244 transaction id.
+        transaction_id: String,
+    },
     /// One of the underlying stores (prepared-tx cache or settlement
     /// ledger) surfaced a [`StoreError`]. Retry posture: inherits.
     #[error("settle store failure: {0}")]
     Storage(#[from] StoreError),
 }
+
+/// x402 reason for a transaction that cannot pay for this request because it
+/// already pays for another. x402 defines the name for its Solana scheme.
+pub const DUPLICATE_SETTLEMENT_REASON: &str = "duplicate_settlement";
 
 /// Errors that arise while verifying or settling a Zcash exact PCZT.
 #[derive(Debug, thiserror::Error)]
@@ -250,6 +267,18 @@ pub enum PcztSettlementError {
         /// Operator-facing reason.
         reason: String,
     },
+    /// The transaction already belongs to another payment, or already settled
+    /// a request without a payment id. Retry posture: `not_retryable`; the
+    /// payer must sign a new transaction.
+    #[error("transaction {transaction_id} already pays for another payment")]
+    TransactionAlreadyUsed {
+        /// Hex-encoded ZIP-244 transaction id.
+        transaction_id: String,
+    },
+    /// The settlement ledger could not claim or credit the transaction. Retry
+    /// posture: inherits.
+    #[error("settlement ledger failure: {0}")]
+    Storage(#[from] StoreError),
 }
 
 impl PcztSettlementError {
@@ -269,13 +298,18 @@ impl PcztSettlementError {
             Self::PaymentNotVerifiable { .. } => "zcash_exact_pczt_not_verifiable",
             Self::PcztNotExtractable { .. } => "zcash_exact_pczt_not_extractable",
             Self::ChainUnavailable { .. } => "chain_unavailable",
+            Self::TransactionAlreadyUsed { .. } => DUPLICATE_SETTLEMENT_REASON,
+            Self::Storage(_) => "zpay_payment_ledger_unavailable",
         }
     }
 
     /// Whether retrying the same request may succeed.
     #[must_use]
     pub const fn is_retryable(&self) -> bool {
-        matches!(self, Self::ChainUnavailable { .. })
+        matches!(
+            self,
+            Self::ChainUnavailable { .. } | Self::Storage(StoreError::Unavailable { .. })
+        )
     }
 }
 
@@ -317,32 +351,47 @@ pub fn verify_pczt_settlement(
     })
 }
 
-/// Verify and broadcast a Zcash exact PCZT through the chain plane.
-pub async fn submit_pczt_settlement<S>(
-    request: PcztSettlementRequest,
-    chain: &S,
-) -> Result<PcztSettlementOutcome, PcztSettlementError>
-where
-    S: zally_chain::Submitter + ?Sized,
-{
-    let verified = verify_pczt_settlement(&request)?;
-    broadcast_verified_pczt_settlement(&request, verified, chain).await
-}
-
-/// Broadcast a verified Zcash exact PCZT through the chain plane.
-pub async fn broadcast_verified_pczt_settlement<S>(
+/// Broadcast a verified Zcash exact PCZT through the chain plane, as payment
+/// for `payment_id` only.
+///
+/// The transaction is claimed in `ledger` before the broadcast. With a
+/// `payment_id`, a retry of the same payment succeeds again. Without one,
+/// requests cannot be told apart, so the transaction succeeds once.
+///
+/// # Errors
+///
+/// - [`PcztSettlementError::TransactionAlreadyUsed`] when the transaction
+///   belongs to another payment or already settled without a `payment_id`.
+/// - [`PcztSettlementError::Storage`] when the claim cannot be stored. Nothing
+///   is broadcast unless the claim succeeded.
+pub async fn broadcast_verified_pczt_settlement<S, L>(
     request: &PcztSettlementRequest,
     verified: VerifiedPcztSettlement,
+    payment_id: Option<&PaymentId>,
+    ledger: &L,
     chain: &S,
 ) -> Result<PcztSettlementOutcome, PcztSettlementError>
 where
     S: zally_chain::Submitter + ?Sized,
+    L: SettlementLedgerStore + ?Sized,
 {
     let requested_network = request.network.to_zally();
     if chain.network() != requested_network {
         return Err(PcztSettlementError::ChainNetworkMismatch {
             requested_network: request.network,
             chain_network: format!("{:?}", chain.network()),
+        });
+    }
+    let is_claimed = claim_transaction(
+        &verified.transaction_id,
+        payment_id,
+        &request.pay_to,
+        ledger,
+    )
+    .await?;
+    if !is_claimed {
+        return Err(PcztSettlementError::TransactionAlreadyUsed {
+            transaction_id: verified.transaction_id,
         });
     }
 
@@ -352,11 +401,61 @@ where
         }
     })?;
     let broadcast_outcome = BroadcastOutcome::from_submit_outcome(submit_outcome);
+    if payment_id.is_none()
+        && broadcast_outcome.is_success()
+        && !ledger
+            .credit_unidentified_claim(&verified.transaction_id)
+            .await?
+    {
+        return Err(PcztSettlementError::TransactionAlreadyUsed {
+            transaction_id: verified.transaction_id,
+        });
+    }
     Ok(PcztSettlementOutcome {
         broadcast_outcome,
         transaction_id: verified.transaction_id,
         expiry_height: verified.expiry_height,
     })
+}
+
+async fn claim_transaction<L>(
+    transaction_id: &str,
+    payment_id: Option<&PaymentId>,
+    pay_to: &str,
+    ledger: &L,
+) -> Result<bool, StoreError>
+where
+    L: SettlementLedgerStore + ?Sized,
+{
+    ledger
+        .claim_transaction(TransactionClaim {
+            transaction_id: transaction_id.to_owned(),
+            payment_id: payment_id.cloned(),
+            pay_to: Some(pay_to.to_owned()),
+            claimed_at_unix_seconds: current_unix_seconds(),
+            is_credited: false,
+        })
+        .await
+}
+
+/// Find the success-kind outcome already recorded for `payment_id`, if
+/// `transaction_id` is the transaction that settled it.
+///
+/// # Errors
+///
+/// Returns [`StoreError`] when the ledger cannot be read.
+pub async fn find_recorded_settlement<L>(
+    payment_id: &PaymentId,
+    transaction_id: &str,
+    ledger: &L,
+) -> Result<Option<SettlementLedgerEntry>, StoreError>
+where
+    L: SettlementLedgerStore + ?Sized,
+{
+    Ok(ledger
+        .find(payment_id)
+        .await?
+        .filter(|entry| entry.broadcast_outcome.transaction_id() == Some(transaction_id)))
 }
 
 /// Submit a prepared payment to the chain plane.
@@ -366,11 +465,18 @@ where
 /// outcomes (`InvalidEncoding`, `Rejected`, `Unknown`) the preparation
 /// stays so the agent can retry with a corrected wallet payload.
 ///
+/// Once the preparation is gone, the same payment and transaction return the
+/// recorded outcome without another broadcast. The prepared row holds the DPoP
+/// binding, so that reply is not bound to the preparing key; it discloses only
+/// what the public payment status does.
+///
 /// # Errors
 ///
 /// - [`SettleError::PreparationNotFound`] when the cached preparation has
-///   already been removed (a successful settle, an expiry sweep, or a
-///   bogus `payment_id`).
+///   already been removed (a settle with another transaction, an expiry
+///   sweep, or a bogus `payment_id`).
+/// - [`SettleError::TransactionAlreadyUsed`] when the transaction belongs to
+///   another payment. Nothing is broadcast.
 /// - [`SettleError::RawTxHexInvalid`] when the supplied hex string fails
 ///   the basic alphabet check.
 /// - [`SettleError::ChainUnavailable`] when [`zally_chain::Submitter::submit`]
@@ -393,6 +499,15 @@ where
         .find_by_payment_id(&request.payment_id)
         .await?
     else {
+        if let Ok(transaction_id) = parse_signed_transaction_id(&request.raw_tx_hex)
+            && let Some(entry) =
+                find_recorded_settlement(&request.payment_id, &transaction_id, ledger).await?
+        {
+            return Ok(settlement_outcome(
+                request.payment_id,
+                entry.broadcast_outcome,
+            ));
+        }
         return Err(SettleError::PreparationNotFound {
             payment_id: request.payment_id,
         });
@@ -427,6 +542,17 @@ where
             reason: format!("raw_tx_hex decode failed after validation: {err}"),
         }
     })?;
+    let transaction_id = parse_signed_transaction_id(&request.raw_tx_hex)?;
+    let is_claimed = claim_transaction(
+        &transaction_id,
+        Some(&request.payment_id),
+        &prepared.recipient_unified_address,
+        ledger,
+    )
+    .await?;
+    if !is_claimed {
+        return Err(SettleError::TransactionAlreadyUsed { transaction_id });
+    }
     let submit_outcome =
         chain
             .submit(&raw_tx_bytes)
@@ -453,18 +579,24 @@ where
         )
         .await?;
 
-    let watch_id = if outcome.is_success() {
+    if outcome.is_success() {
         prepared_store.remove(&request.payment_id).await?;
-        Some(WatchId(format!("watch_{}", request.payment_id)))
-    } else {
-        None
-    };
+    }
+    Ok(settlement_outcome(request.payment_id, outcome))
+}
 
-    Ok(SettlementOutcome {
-        payment_id: request.payment_id,
-        broadcast_outcome: outcome,
+fn settlement_outcome(
+    payment_id: PaymentId,
+    broadcast_outcome: BroadcastOutcome,
+) -> SettlementOutcome {
+    let watch_id = broadcast_outcome
+        .is_success()
+        .then(|| WatchId(format!("watch_{payment_id}")));
+    SettlementOutcome {
+        payment_id,
+        broadcast_outcome,
         watch_id,
-    })
+    }
 }
 
 fn current_unix_seconds() -> i64 {
@@ -499,6 +631,17 @@ fn parse_signed_expiry_height(raw_tx_hex: &str) -> Result<u32, SettleError> {
         })
 }
 
+/// Compute the transaction id from the signed bytes, so a claim does not
+/// depend on what the chain plane reports.
+fn parse_signed_transaction_id(raw_tx_hex: &str) -> Result<String, SettleError> {
+    let raw_bytes = hex::decode(raw_tx_hex).map_err(|_| SettleError::RawTxHexInvalid)?;
+    parse_transaction_id(&raw_bytes)
+        .map(|transaction_id| transaction_id.to_rpc_hex())
+        .map_err(|err| SettleError::TransactionMalformed {
+            reason: err.to_string(),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
@@ -511,6 +654,7 @@ mod tests {
     };
     use crate::prepare::{PreparedTxCache, PreparedTxStore, propose};
     use crate::status::SettlementLedger;
+    use crate::types::PaymentId;
 
     fn fixture_txid_bytes(seed: u8) -> [u8; 32] {
         [seed; 32]
@@ -553,6 +697,34 @@ mod tests {
         }
     }
 
+    /// Accepts every transaction under its real id, after yielding once so
+    /// joined requests overlap.
+    #[derive(Default)]
+    struct ParsingChain {
+        submission_count: Mutex<usize>,
+    }
+
+    #[async_trait]
+    impl zally_chain::Submitter for ParsingChain {
+        fn network(&self) -> zally_core::Network {
+            zally_core::Network::Testnet
+        }
+
+        async fn submit(
+            &self,
+            raw_tx: &[u8],
+        ) -> Result<zally_chain::SubmitOutcome, zally_chain::SubmitterError> {
+            tokio::task::yield_now().await;
+            *self.submission_count.lock() += 1;
+            let tx_id = zally_chain::parse_transaction_id(raw_tx).map_err(|err| {
+                zally_chain::SubmitterError::Unavailable {
+                    reason: err.to_string(),
+                }
+            })?;
+            Ok(zally_chain::SubmitOutcome::Accepted { tx_id })
+        }
+    }
+
     struct UnavailableChain;
 
     #[async_trait]
@@ -569,6 +741,63 @@ mod tests {
                 reason: "dial timeout".to_owned(),
             })
         }
+    }
+
+    #[tokio::test]
+    async fn one_transaction_settles_one_prepared_payment() -> Result<(), &'static str> {
+        let cache = PreparedTxCache::new();
+        let ledger = SettlementLedger::new();
+        let registry = fixture_registry();
+        let tip = FixedTipOracle::fixture();
+        let mut preparations = Vec::new();
+        for _ in 0..2 {
+            preparations.push(
+                propose(
+                    valid_request(),
+                    FIXTURE_JKT.to_owned(),
+                    &cache,
+                    &registry,
+                    &tip,
+                )
+                .await
+                .map_err(|_| "propose must accept valid input")?,
+            );
+        }
+        let raw_tx_hex = minimal_v5_tx_hex(preparations[0].expiry_height);
+        let chain = ParsingChain::default();
+        let settle = |payment_id: &PaymentId, raw_tx_hex: &str| {
+            submit_settlement(
+                SettleRequest {
+                    payment_id: payment_id.clone(),
+                    raw_tx_hex: raw_tx_hex.to_owned(),
+                },
+                FIXTURE_JKT,
+                &cache,
+                &ledger,
+                &chain,
+            )
+        };
+        let (paid, unpaid) = (&preparations[0].payment_id, &preparations[1].payment_id);
+
+        let (first, second) = tokio::join!(settle(paid, &raw_tx_hex), settle(unpaid, &raw_tx_hex));
+        let settled = first.map_err(|_| "the first payment must settle")?;
+        assert!(settled.broadcast_outcome.is_success());
+        assert!(matches!(
+            second,
+            Err(SettleError::TransactionAlreadyUsed { .. })
+        ));
+
+        let retried = settle(paid, &raw_tx_hex)
+            .await
+            .map_err(|_| "an exact retry must succeed")?;
+        assert_eq!(retried.broadcast_outcome, settled.broadcast_outcome);
+        assert!(retried.watch_id.is_some());
+        assert!(matches!(
+            settle(paid, &minimal_v5_tx_hex(1)).await,
+            Err(SettleError::PreparationNotFound { .. })
+        ));
+        assert_eq!(*chain.submission_count.lock(), 1);
+        Ok(())
     }
 
     #[tokio::test]

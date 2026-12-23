@@ -353,5 +353,7 @@ too low. The operator procedure lives in
   or an expired status, and the agent re-prepares. Idempotency keys protect
   against double-spend on the retry.
 - libSQL is the only persistent state. Losing the database loses the
-  prepared-tx cache (recoverable: agents re-prepare) and the settlement
-  ledger (requires reconciliation against zinder). Operators back up libSQL.
+  prepared-tx cache (recoverable: agents re-prepare), the settlement
+  ledger (requires reconciliation against zinder), and the record of used
+  transactions. Without that record, a transaction that already paid can settle
+  once more. Operators back up libSQL.

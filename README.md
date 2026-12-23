@@ -178,7 +178,9 @@ default ZcashParams directory; container stacks mount
 `${ZCASH_PARAMS_HOST_DIR:-${HOME}/.zcash-params}` into the
 zpay runtime for that reason. Requests derived from `/zpay/v1/prepare`
 may include `extra.zpayPaymentId`; when present, `/x402/v2/settle`
-records the broadcast outcome against that lifecycle row. See
+records the broadcast outcome against that lifecycle row. One
+transaction settles one payment: a merchant that needs safe retries
+sends a new `zpayPaymentId` for each purchase. See
 [ADR-0010](docs/adrs/0010-x402-public-boundary.md) and
 [ADR-0011](docs/adrs/0011-zcash-x402-exact-binding.md).
 
@@ -200,8 +202,8 @@ The zpay Zcash lifecycle surface is product-owned and used by the demo,
 proof signed by the caller's ES256 key; the key's thumbprint (`jkt`)
 is the caller's stable identity. Idempotency is scoped by
 `(jkt, idempotency_key)`, so two callers sharing an `Idempotency-Key`
-header receive distinct payment IDs. A second `/settle` from a different
-jkt returns `dpop_mismatch` 403.
+header receive distinct payment IDs. A `/settle` for an unsettled
+payment from a different jkt returns `dpop_mismatch` 403.
 
 Requests are rate limited per DPoP key on authenticated routes and per
 client IP elsewhere (`ZPAY_RATE_LIMIT__PER_JKT_PER_MINUTE`, default 120;

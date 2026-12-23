@@ -58,6 +58,16 @@ versioning resumes at 1.0.0.
 - The x402 routes refuse a PCZT whose labelled outputs omit the recipient, value,
   or note seed (`rseed`), with `zcash_exact_pczt_not_verifiable` or
   `zcash_exact_amount_mismatch`. zspend and the demo keep these fields.
+- One transaction settles one payment. A transaction that already pays for another
+  payment is refused with `duplicate_settlement` on the x402 routes and HTTP 409
+  `transaction_already_used` on `/zpay/v1/settle`. An x402 request without
+  `zpayPaymentId` succeeds once per transaction, so send a new `zpayPaymentId` for
+  each purchase if you need to retry after a lost response. See
+  [what the merchant must check](docs/adrs/0011-zcash-x402-exact-binding.md#one-transaction-pays-for-one-payment).
+- An exact retry of a settled payment succeeds on both settle routes. It was
+  refused as not prepared.
+- The first start upgrades the zpay store to schema version 5. An earlier zpay
+  cannot open it afterwards. Stop every zpay instance and back up the store first.
 
 ### Security
 
@@ -67,6 +77,18 @@ versioning resumes at 1.0.0.
   each labelled output against the note commitment in the transaction. Earlier
   versions are affected on every network. If you relied on one, confirm on chain
   that the payments arrived.
+- `/x402/v2/settle` and `/zpay/v1/settle` accepted the same transaction for more
+  than one payment. A payer could pay once and get a success response for several
+  purchases. zpay now ties each transaction to the first payment that submits it.
+  Earlier versions are affected on every network. If you relied on one, also check
+  that no transaction ID settled two orders, because each repeat arrived on chain
+  only once:
+  - For prepared payments, run this on the zpay store:
+    `SELECT transaction_id, COUNT(*) FROM settlement_ledger WHERE transaction_id IS NOT NULL GROUP BY transaction_id HAVING COUNT(*) > 1`.
+  - For x402 payments without `zpayPaymentId`, compare the transaction IDs in your
+    own order records. zpay did not store them, so one of those transactions can
+    still settle once more after the upgrade. Keep refusing the IDs you already
+    accepted.
 
 ### Fixed
 

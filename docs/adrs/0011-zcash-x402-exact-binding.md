@@ -72,6 +72,8 @@ Verification for this binding proves all of these before returning
 - When `extra.zpayPaymentId` is present, it names an existing prepared row
   whose network, recipient, amount, and expiry match the PCZT-backed
   requirements before zpay broadcasts.
+- The transaction does not already pay for another payment. `/verify` reads this
+  without reserving the transaction, so only `/settle` decides it.
 
 Current verifier scope:
 
@@ -94,15 +96,55 @@ Current verifier scope:
   that field so zpay can add a pre-extraction coin-type check.
 - `maxTimeoutSeconds` is carried and validated structurally. The current code
   does not yet map that wall-clock window to a chain-tip expiry window.
-- Replay protection is provided by the signed PCZT transaction id and the
-  resource requirement equality check. A future binding revision may add a
-  resource hash inside PCZT proprietary fields.
+- The signed PCZT does not name the resource it pays for. zpay therefore limits
+  each transaction to one payment, as described below. A future binding revision
+  may add a resource hash inside PCZT proprietary fields.
 
 Settlement must extract the PCZT, broadcast the transaction through the chain
 plane, and return the txid in the official x402 `SettlementResponse`. When the
 optional `extra.zpayPaymentId` extension is present, zpay also records the
 settlement in the lifecycle ledger and removes the prepared row on a
 success-kind broadcast outcome.
+
+### One transaction pays for one payment
+
+A payer can post the same signed PCZT many times, and the network answers a
+repeat with "already known". Without a check, each repeat looks like a new
+payment. zpay therefore keeps a claim for every transaction ID it settles, in the
+`transaction_claim` table
+([ADR-0004](0004-libsql-prepared-tx-cache.md)). `/x402/v2/settle` and
+`/zpay/v1/settle` share it.
+
+- zpay claims the transaction before it broadcasts. The primary key lets one
+  claim win across concurrent requests, processes, and restarts. If the claim
+  cannot be stored, zpay does not broadcast.
+- A claim is never released, even when the broadcast fails. The same payment can
+  retry. Any other payment needs its own transaction.
+- **With `extra.zpayPaymentId`**, the transaction belongs to that payment. An
+  exact retry succeeds again, also after settlement, unless the transaction
+  expired unmined. Every other request with the transaction is refused.
+- **Without `extra.zpayPaymentId`**, zpay cannot tell a retry from a second
+  purchase of the same resource. The transaction succeeds once, and later
+  requests are refused. A request that failed before success can be retried.
+
+A refusal is `duplicate_settlement` on the x402 route and HTTP 409
+`transaction_already_used` on `/zpay/v1/settle`. x402 defines
+`duplicate_settlement` for the same replay in its Solana scheme. The x402
+response names the transaction, so a merchant that lost the first response can
+find the order it paid for.
+
+zpay cannot check these, so the merchant must:
+
+- Request a new `zpayPaymentId` for each purchase, and release the goods once per
+  ID. An exact retry returns success again.
+- Without `zpayPaymentId`, treat `duplicate_settlement` as unpaid unless its own
+  records tie the returned transaction to the same order.
+- Accept each transaction ID once if it also settles through another facilitator,
+  or another zpay deployment with its own store. A claim covers one store only.
+- Do the same after losing or restoring the store, or with the `memory` backend,
+  which forgets its claims on restart.
+
+One transaction that pays two merchants still counts as one payment.
 
 ## Current implementation posture
 
@@ -133,6 +175,7 @@ to the facilitator:
 - `zpay_payment_not_prepared`
 - `zpay_payment_requirements_mismatch`
 - `zpay_payment_expiry_mismatch`
+- `duplicate_settlement`
 - `chain_unavailable`
 
 The network identifiers are CAIP-2-style identifiers. If the upstream x402 or

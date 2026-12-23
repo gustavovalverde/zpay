@@ -77,8 +77,9 @@ Steps:
 
 The product lifecycle agent hands `payment_uri` and `memo_bytes` to the payer's
 wallet, which signs and returns `raw_tx_hex`. The official x402 path instead
-uses `PaymentPayload.payload.format: "pczt-v2-extractable"`. A generic x402
-request settles statelessly. A zpay-prepared x402 request may carry
+uses `PaymentPayload.payload.format: "pczt-v2-extractable"`. zpay does not track
+the outcome of a generic x402 request; it only records that the transaction is
+used. A zpay-prepared x402 request may carry
 `PaymentRequirements.extra.zpayPaymentId`; in that case `/x402/v2/settle`
 records the broadcast outcome against the prepared row after proving the row
 matches the x402 requirements.
@@ -90,16 +91,19 @@ request header.
 
 Steps:
 
-1. Look up the prepared row; 404 if missing or expired.
+1. Look up the prepared row. If it is gone because this transaction already
+   settled the payment, return the recorded outcome and stop. Otherwise 404.
 2. Verify the DPoP `jkt` equals the `jkt` recorded at prepare; refuse a
    mismatch.
 3. Parse `raw_tx_hex` through zally and verify the parsed `expiry_height`
    equals the prepared row's. The parse is transaction-version-agnostic
    across v5 and v6. Recipient, amount, and memo content are not checked
    here; that is `/verify`'s job (ADR-0006).
-4. Record the settle attempt in `settlement_ledger`.
+4. Claim the transaction ID for this payment; 409 if it belongs to another one.
+   See
+   [ADR-0011](../adrs/0011-zcash-x402-exact-binding.md#one-transaction-pays-for-one-payment).
 5. Broadcast through the `zally::Submitter` bound to zinder.
-6. Record the typed outcome. The confirmation poll and the chain-event
+6. Record the typed outcome in `settlement_ledger`. The confirmation poll and the chain-event
    subscription pick the row up from here.
 7. Return `SettlementOutcome { payment_id, broadcast_outcome, watch_id }`.
    `watch_id` is present only on success-kind outcomes.
@@ -197,6 +201,7 @@ Each `zpay-core` module returns its own typed error enum.
 | `ExpiryHeightMismatch { prepared_expiry_height, signed_expiry_height }` | not_retryable |
 | `ObsoleteMemoVersion { observed }` | not_retryable |
 | `DpopMismatch` | not_retryable |
+| `TransactionAlreadyUsed { transaction_id }` | not_retryable |
 | `ChainUnavailable { reason }` | retryable |
 | `Storage(StoreError)` | inherits |
 
@@ -216,4 +221,5 @@ status codes are in [error-vocabulary.md](../reference/error-vocabulary.md).
 `jkt` with the same `idempotency_key` returns the original preparation; the
 store enforces uniqueness on the composite `(agent_dpop_jkt,
 idempotency_key)`. A `duplicate` broadcast outcome at settle is the chain
-plane's idempotent success on a re-broadcast of the same transaction.
+plane's idempotent success on a re-broadcast of the same transaction. It counts
+only for the payment that claimed the transaction.

@@ -36,7 +36,7 @@ use zpay_core::oracle::{ConfirmationOracle, ConfirmationOutcome};
 use zpay_core::prepare::{PreparedTxCache, PreparedTxEntry, PreparedTxStore};
 use zpay_core::status::{
     DEFAULT_FINALITY_DEPTH, SettlementLedger, SettlementLedgerEntry, SettlementLedgerStore,
-    SuccessKindRow, lookup_payment_status,
+    SuccessKindRow, TransactionClaim, lookup_payment_status,
 };
 use zpay_core::store::StoreError;
 use zpay_core::types::{PayeeId, PaymentId};
@@ -512,6 +512,30 @@ impl SettlementLedgerStore for AnySettlementLedgerStore {
                     )
                     .await
             }
+        }
+    }
+
+    async fn claim_transaction(&self, claim: TransactionClaim) -> Result<bool, StoreError> {
+        match self {
+            Self::Memory(inner) => inner.claim_transaction(claim).await,
+            Self::Libsql(inner) => inner.claim_transaction(claim).await,
+        }
+    }
+
+    async fn find_transaction_claim(
+        &self,
+        transaction_id: &str,
+    ) -> Result<Option<TransactionClaim>, StoreError> {
+        match self {
+            Self::Memory(inner) => inner.find_transaction_claim(transaction_id).await,
+            Self::Libsql(inner) => inner.find_transaction_claim(transaction_id).await,
+        }
+    }
+
+    async fn credit_unidentified_claim(&self, transaction_id: &str) -> Result<bool, StoreError> {
+        match self {
+            Self::Memory(inner) => inner.credit_unidentified_claim(transaction_id).await,
+            Self::Libsql(inner) => inner.credit_unidentified_claim(transaction_id).await,
         }
     }
 }

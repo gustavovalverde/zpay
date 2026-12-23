@@ -81,7 +81,7 @@ endpoints verify, extract, and broadcast `pczt-v2-extractable` PCZT
 authorizations. When `PaymentRequirements.extra.zpayPaymentId` is present,
 `settle` also records the broadcast outcome against that prepared lifecycle row
 after proving the row's amount, recipient, network, and expiry match the PCZT
-requirements. See
+requirements. One transaction settles one payment on either settle route. See
 [ADR-0010](../adrs/0010-x402-public-boundary.md) and
 [ADR-0011](../adrs/0011-zcash-x402-exact-binding.md).
 

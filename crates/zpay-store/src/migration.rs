@@ -32,6 +32,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
         4,
         include_str!("../migrations/0004_settlement_outcome_columns.sql"),
     ),
+    (5, include_str!("../migrations/0005_transaction_claim.sql")),
 ];
 
 /// Apply every migration whose version is greater than the
