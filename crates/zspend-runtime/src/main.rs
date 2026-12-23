@@ -2091,7 +2091,7 @@ mod tests {
         WireNetworkOut, build_router, parse_network, readyz_state, recompute_intent_hash,
     };
     use crate::bootstrap::{BootstrapInputs, ChainSourceFactory, bootstrap};
-    use crate::facilitator_fixture::FacilitatorFixture;
+    use crate::facilitator_fixture::{FacilitatorFixture, PAY_TO};
     use crate::funded_testnet_wallet::fund_wallet;
     use crate::init;
     use crate::ledger::{Reservation, UsageLedger};
@@ -2117,7 +2117,9 @@ mod tests {
     use zally_core::{BlockHeight, BranchId, Network};
     use zally_keys::SealingPosture;
     use zally_testkit::MockChainSource;
+    use zcash_keys::address::{Address, Receiver};
     use zcash_primitives::transaction::Transaction;
+    use zcash_protocol::consensus::NetworkType;
     use zpay_core::prepare::Preparation;
     use zspend_core::{ProblemDetail, ProblemKind, SigningPolicy};
 
@@ -3256,6 +3258,110 @@ mod tests {
         let submitted = facilitator.submitted_bytes();
         assert_eq!(submitted.len(), 1);
         assert_eq!(signed_branch(&submitted[0])?, BranchId::Nu8);
+        Ok(())
+    }
+
+    /// The raw Orchard receiver of a Testnet unified address.
+    fn orchard_receiver_bytes(
+        unified_address: &str,
+    ) -> Result<[u8; 43], Box<dyn std::error::Error>> {
+        let Some(Address::Unified(unified)) =
+            Address::decode(&Network::Testnet.to_parameters(), unified_address)
+        else {
+            return Err("not a Testnet unified address".into());
+        };
+        Ok(unified
+            .orchard()
+            .ok_or("the address has no Orchard receiver")?
+            .to_raw_address_bytes())
+    }
+
+    /// Replaces every occurrence of `original`, which must be present.
+    fn replace_bytes(
+        bytes: &mut [u8],
+        original: &[u8],
+        forged: &[u8],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if original.len() != forged.len() {
+            return Err("a forged field must keep its length".into());
+        }
+        let positions: Vec<usize> = bytes
+            .windows(original.len())
+            .enumerate()
+            .filter_map(|(position, window)| (window == original).then_some(position))
+            .collect();
+        if positions.is_empty() {
+            return Err("the field is not in the PCZT".into());
+        }
+        for position in positions {
+            bytes[position..position + forged.len()].copy_from_slice(forged);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn x402_refuses_a_signed_payment_relabelled_to_the_payee()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let facilitator = FacilitatorFixture::new(WALLET_BIRTHDAY + 13, 50_000_000)?;
+        let preparation = facilitator.prepare().await?;
+        let issuer = fixture_issuer()?;
+        let state = funded_state(&issuer, WALLET_BIRTHDAY).await?;
+        let attacker_key = orchard::keys::SpendingKey::from_bytes([8; 32])
+            .into_option()
+            .ok_or("seed is not an Orchard spending key")?;
+        let attacker_address = Receiver::Orchard(
+            orchard::keys::FullViewingKey::from(&attacker_key)
+                .address_at(0_u32, orchard::keys::Scope::External),
+        )
+        .to_zcash_address(NetworkType::Test)
+        .encode();
+        let (status, wire, _) = sign_uri(
+            state,
+            &issuer,
+            &format!("zcash:{attacker_address}?amount=0.5"),
+            &preparation.payment_id.0,
+            preparation.expiry_height,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{wire}");
+        let signed_tx_id = extract_signed(&wire)?.tx_id;
+
+        let mut forged = URL_SAFE_NO_PAD.decode(
+            wire["signed_payload"]["bytes"]
+                .as_str()
+                .ok_or("no signed bytes")?,
+        )?;
+        replace_bytes(&mut forged, attacker_address.as_bytes(), PAY_TO.as_bytes())?;
+        replace_bytes(
+            &mut forged,
+            &orchard_receiver_bytes(&attacker_address)?,
+            &orchard_receiver_bytes(PAY_TO)?,
+        )?;
+        // The forgery changes no effect: it still extracts to the transaction that
+        // pays the attacker.
+        let extracted = zally_pczt::Extractor::new().extract(
+            zally_pczt::PcztBytes::from_serialized(forged.clone(), Network::Testnet),
+        )?;
+        assert_eq!(extracted.tx_id, signed_tx_id);
+
+        let forged = URL_SAFE_NO_PAD.encode(forged);
+        let verified = facilitator
+            .verify_x402(&preparation.payment_id.0, &forged)
+            .await?;
+        assert!(!verified.is_valid);
+        assert_eq!(
+            verified.invalid_reason.as_deref(),
+            Some("zcash_exact_pczt_not_verifiable")
+        );
+        let settled = facilitator
+            .settle_x402(&preparation.payment_id.0, &forged)
+            .await?;
+        assert!(!settled.success);
+        assert_eq!(
+            settled.error_reason.as_deref(),
+            Some("zcash_exact_pczt_not_verifiable")
+        );
+        assert_eq!(facilitator.submitted_bytes(), Vec::<Vec<u8>>::new());
         Ok(())
     }
 

@@ -118,7 +118,7 @@ Produced by unauthenticated `POST /x402/v2/verify` and
 | `zcash_exact_network_mismatch` | not_retryable | 200 | Requested network does not match the PCZT or configured chain plane. |
 | `zcash_exact_pay_to_mismatch` | not_retryable | 200 | PCZT labelled payment recipient does not match `payTo`. |
 | `zcash_exact_amount_mismatch` | not_retryable | 200 | PCZT labelled payment amount does not match `amount`. |
-| `zcash_exact_pczt_not_verifiable` | not_retryable | 200 | PCZT omitted fields needed for safe effect verification, or used an unsupported labelled output form. |
+| `zcash_exact_pczt_not_verifiable` | not_retryable | 200 | A labelled output omits its recipient or note seed, its note commitment contradicts its stated recipient or amount, or it is a transparent or post-quantum output. |
 | `zcash_exact_pczt_not_extractable` | not_retryable | 200 | PCZT verification passed but transaction extraction failed. |
 | `zcash_exact_transaction_invalid_encoding` | not_retryable | 200 | Chain plane rejected the extracted transaction bytes as invalid encoding. |
 | `zcash_exact_transaction_rejected` | not_retryable | 200 | Chain plane rejected the extracted transaction under consensus or policy rules. |

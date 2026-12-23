@@ -6831,7 +6831,9 @@ dependencies = [
  "orchard",
  "parking_lot 0.12.5",
  "pczt",
+ "rand 0.10.2",
  "sapling-crypto",
+ "secp256k1",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -6845,7 +6847,9 @@ dependencies = [
  "zcash-payment-disclosure",
  "zcash_address",
  "zcash_keys",
+ "zcash_primitives",
  "zcash_protocol",
+ "zcash_transparent",
  "zip32",
 ]
 

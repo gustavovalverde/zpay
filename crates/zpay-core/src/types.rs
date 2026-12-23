@@ -35,6 +35,17 @@ pub enum PaymentNetwork {
     Regtest,
 }
 
+impl PaymentNetwork {
+    /// The zally network with the same activation heights and address formats.
+    pub(crate) const fn to_zally(self) -> zally_core::Network {
+        match self {
+            Self::Mainnet => zally_core::Network::Mainnet,
+            Self::Testnet => zally_core::Network::Testnet,
+            Self::Regtest => zally_core::Network::regtest(),
+        }
+    }
+}
+
 /// Server-issued payment identifier.
 ///
 /// Generated at `prepare` time, opaque to clients, durable on the

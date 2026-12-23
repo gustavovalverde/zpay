@@ -39,9 +39,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use zally_chain::parse_transaction_expiry_height;
 use zally_pczt::{Extractor, PcztBytes};
-use zcash_keys::address::{Address as ParsedZcashAddress, Receiver};
 
 use crate::broadcast::BroadcastOutcome;
+use crate::pczt_payment::matched_pczt_amount_zat;
 use crate::prepare::{PROTOCOL_MEMO_VERSION, PreparedTxStore};
 use crate::status::{SettlementLedgerEntry, SettlementLedgerStore};
 use crate::store::StoreError;
@@ -281,21 +281,22 @@ impl PcztSettlementError {
 
 /// Verify a Zcash exact PCZT and extract broadcast-ready transaction bytes.
 ///
-/// The verifier checks the PCZT network, matches every labelled external
-/// output against the requested `pay_to` address, sums the inspectable
-/// amounts addressed to that recipient, and only then runs PCZT extraction.
-/// This keeps `/verify` and `/settle` on the same contract.
+/// The verifier matches every labelled external output against the requested
+/// `pay_to` address, checks that the output's note commitment confirms its
+/// recipient and amount, sums those amounts, and only then runs PCZT
+/// extraction. This keeps `/verify` and `/settle` on the same contract.
 pub fn verify_pczt_settlement(
     request: &PcztSettlementRequest,
 ) -> Result<VerifiedPcztSettlement, PcztSettlementError> {
-    let pczt_network = zally_network_for(request.network);
+    let pczt_network = request.network.to_zally();
     let pczt_bytes = PcztBytes::from_serialized(request.pczt_bytes.clone(), pczt_network);
     let parsed_pczt = pczt_bytes
         .parse()
         .map_err(|err| PcztSettlementError::PcztMalformed {
             reason: err.to_string(),
         })?;
-    let matched_amount_zat = matched_pczt_amount_zat(&parsed_pczt, request)?;
+    let expiry_height = *parsed_pczt.global().expiry_height();
+    let matched_amount_zat = matched_pczt_amount_zat(parsed_pczt, request)?;
     let required_amount_zat = request.amount_zat.0;
     if matched_amount_zat != required_amount_zat {
         return Err(PcztSettlementError::PaymentAmountMismatch {
@@ -304,7 +305,6 @@ pub fn verify_pczt_settlement(
         });
     }
 
-    let expiry_height = *parsed_pczt.global().expiry_height();
     let extracted = Extractor::new().extract(pczt_bytes).map_err(|err| {
         PcztSettlementError::PcztNotExtractable {
             reason: err.to_string(),
@@ -338,7 +338,7 @@ pub async fn broadcast_verified_pczt_settlement<S>(
 where
     S: zally_chain::Submitter + ?Sized,
 {
-    let requested_network = zally_network_for(request.network);
+    let requested_network = request.network.to_zally();
     if chain.network() != requested_network {
         return Err(PcztSettlementError::ChainNetworkMismatch {
             requested_network: request.network,
@@ -465,127 +465,6 @@ where
         broadcast_outcome: outcome,
         watch_id,
     })
-}
-
-fn zally_network_for(network: PaymentNetwork) -> zally_core::Network {
-    match network {
-        PaymentNetwork::Mainnet => zally_core::Network::Mainnet,
-        PaymentNetwork::Testnet => zally_core::Network::Testnet,
-        PaymentNetwork::Regtest => zally_core::Network::regtest(),
-    }
-}
-
-fn matched_pczt_amount_zat(
-    parsed_pczt: &pczt::Pczt,
-    request: &PcztSettlementRequest,
-) -> Result<u64, PcztSettlementError> {
-    let params = zally_network_for(request.network).to_parameters();
-    let pay_to = ParsedZcashAddress::decode(&params, &request.pay_to)
-        .ok_or(PcztSettlementError::PayToMalformed)?
-        .to_zcash_address(&params);
-    let mut matched_amount_zat = 0_u64;
-
-    for output in parsed_pczt.sapling().outputs() {
-        let Some(label) = output.user_address().as_deref() else {
-            continue;
-        };
-        if label != request.pay_to {
-            return Err(PcztSettlementError::PaymentAddressMismatch);
-        }
-        let Some(recipient) = output.recipient() else {
-            return Err(PcztSettlementError::PaymentNotVerifiable {
-                reason: "sapling output omitted recipient bytes".to_owned(),
-            });
-        };
-        let Some(amount_zat) = *output.value() else {
-            return Err(PcztSettlementError::PaymentAmountMissing { pool: "sapling" });
-        };
-        let Some(payment_address) = sapling::PaymentAddress::from_bytes(recipient) else {
-            return Err(PcztSettlementError::PaymentNotVerifiable {
-                reason: "sapling output recipient bytes are invalid".to_owned(),
-            });
-        };
-        if !Receiver::Sapling(payment_address).corresponds(&pay_to) {
-            return Err(PcztSettlementError::PaymentAddressMismatch);
-        }
-        matched_amount_zat = add_matched_amount_zat(matched_amount_zat, amount_zat)?;
-    }
-
-    matched_amount_zat = match_orchard_bundle_amount_zat(
-        parsed_pczt.orchard(),
-        "orchard",
-        &request.pay_to,
-        &pay_to,
-        matched_amount_zat,
-    )?;
-    matched_amount_zat = match_orchard_bundle_amount_zat(
-        parsed_pczt.ironwood(),
-        "ironwood",
-        &request.pay_to,
-        &pay_to,
-        matched_amount_zat,
-    )?;
-
-    let transparent = parsed_pczt.transparent();
-    let has_transparent_label = transparent
-        .outputs()
-        .iter()
-        .any(|output| output.user_address().is_some())
-        || transparent
-            .pq_outputs()
-            .iter()
-            .any(|output| output.user_address().is_some());
-    if has_transparent_label {
-        return Err(PcztSettlementError::PaymentNotVerifiable {
-            reason: "transparent labelled outputs are not accepted by zcash exact yet".to_owned(),
-        });
-    }
-
-    Ok(matched_amount_zat)
-}
-
-fn match_orchard_bundle_amount_zat(
-    bundle: &pczt::orchard::Bundle,
-    pool: &'static str,
-    pay_to_label: &str,
-    pay_to: &zcash_address::ZcashAddress,
-    mut matched_amount_zat: u64,
-) -> Result<u64, PcztSettlementError> {
-    for action in bundle.actions() {
-        let output = action.output();
-        let Some(label) = output.user_address().as_deref() else {
-            continue;
-        };
-        if label != pay_to_label {
-            return Err(PcztSettlementError::PaymentAddressMismatch);
-        }
-        let Some(recipient) = output.recipient() else {
-            return Err(PcztSettlementError::PaymentNotVerifiable {
-                reason: format!("{pool} output omitted recipient bytes"),
-            });
-        };
-        let Some(amount_zat) = *output.value() else {
-            return Err(PcztSettlementError::PaymentAmountMissing { pool });
-        };
-        let payment_address = Option::from(orchard::Address::from_raw_address_bytes(recipient))
-            .ok_or_else(|| PcztSettlementError::PaymentNotVerifiable {
-                reason: format!("{pool} output recipient bytes are invalid"),
-            })?;
-        if !Receiver::Orchard(payment_address).corresponds(pay_to) {
-            return Err(PcztSettlementError::PaymentAddressMismatch);
-        }
-        matched_amount_zat = add_matched_amount_zat(matched_amount_zat, amount_zat)?;
-    }
-    Ok(matched_amount_zat)
-}
-
-fn add_matched_amount_zat(
-    current_amount_zat: u64,
-    additional_amount_zat: u64,
-) -> Result<u64, PcztSettlementError> {
-    current_amount_zat
-        .checked_add(additional_amount_zat)
-        .ok_or(PcztSettlementError::PaymentAmountOverflow)
 }
 
 fn current_unix_seconds() -> i64 {

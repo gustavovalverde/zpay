@@ -75,10 +75,19 @@ Verification for this binding proves all of these before returning
 
 Current verifier scope:
 
-- Sapling, Orchard, and Ironwood labelled outputs are verified by comparing
-  PCZT recipient bytes against the requested Zcash address.
-- Transparent labelled outputs fail closed until zpay can verify
-  `script_pubkey` against `payTo`.
+- The payer writes the PCZT's address label, recipient, and amount, and none of
+  them reach the network. zpay counts a Sapling, Orchard, or Ironwood output only
+  when its label equals `payTo`, its recipient is a receiver of `payTo`, and its
+  recipient, amount, and note seed (`rseed`) reproduce the note commitment in the
+  transaction. A mismatch is `zcash_exact_pczt_not_verifiable`.
+- Every labelled output must therefore keep `recipient`, `value`, and `rseed`. A
+  wallet that redacts one of them before it submits the PCZT is refused.
+- zpay does not check that `payTo` can decrypt the note. A payer who corrupts the
+  encrypted note still spends the funds, but the payee's wallet does not find
+  them by scanning. A payee that must rule this out waits until its own wallet
+  shows the payment.
+- Transparent and post-quantum labelled outputs fail closed until zpay can verify
+  the output script or commitment against `payTo`.
 - PCZT `global.coin_type` is not exposed by the current upstream `pczt` API,
   so zpay enforces network through the x402 network id, address parser, and
   chain-plane network check. A future zally or librustzcash API should expose

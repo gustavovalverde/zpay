@@ -25,7 +25,8 @@ use zpay_core::verify::{
     DisclosureVerificationError, PaymentDisclosureVerifier, VerifiedPaymentDisclosure,
 };
 use zpay_testkit::{
-    DpopKey, ResourceInfo, X402PcztPayment, X402SettleResponse, build_x402_pczt_facilitator_request,
+    DpopKey, ResourceInfo, X402PcztPayment, X402SettleResponse, X402VerifyResponse,
+    build_x402_pczt_facilitator_request,
 };
 use zpay_x402::{
     AppState, DpopExpectations, DpopInMemoryReplayStore, PaymentEventHub, RateLimiter,
@@ -35,7 +36,7 @@ type FixtureError = Box<dyn std::error::Error>;
 
 const PAYEE_ID: &str = "aether-demo";
 /// The Testnet receiver the checked-in demo payee registry uses.
-const PAY_TO: &str = "utest10t56q4744d9ygg4l7uku7wzgp4kqhxpdajuf8vrgqn7pj6rpecpjfg3f56z95vkvc79tm3kqem0mx27dwp9arkkft56v9duyluqdw5az";
+pub(crate) const PAY_TO: &str = "utest10t56q4744d9ygg4l7uku7wzgp4kqhxpdajuf8vrgqn7pj6rpecpjfg3f56z95vkvc79tm3kqem0mx27dwp9arkkft56v9duyluqdw5az";
 const HOST: &str = "zpay.test";
 const RESOURCE_URL: &str = "https://example.test/resources/report";
 const VALIDITY_SECONDS: u64 = 600;
@@ -158,6 +159,24 @@ impl FacilitatorFixture {
         payment_id: &str,
         pczt_base64: &str,
     ) -> Result<X402SettleResponse, FixtureError> {
+        self.post_x402("/settle", payment_id, pczt_base64).await
+    }
+
+    /// `POST /verify` on the official x402 router.
+    pub(crate) async fn verify_x402(
+        &self,
+        payment_id: &str,
+        pczt_base64: &str,
+    ) -> Result<X402VerifyResponse, FixtureError> {
+        self.post_x402("/verify", payment_id, pczt_base64).await
+    }
+
+    async fn post_x402<R: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        payment_id: &str,
+        pczt_base64: &str,
+    ) -> Result<R, FixtureError> {
         let resource = ResourceInfo {
             url: RESOURCE_URL.to_owned(),
             description: None,
@@ -175,11 +194,11 @@ impl FacilitatorFixture {
             resource: &resource,
             pczt_base64,
         });
-        let request = Request::post("/settle")
+        let request = Request::post(path)
             .header("content-type", "application/json")
             .body(Body::from(serde_json::to_vec(&request)?))?;
-        let (_, settled) = send(&self.x402, request).await?;
-        Ok(serde_json::from_value(settled)?)
+        let (_, answer) = send(&self.x402, request).await?;
+        Ok(serde_json::from_value(answer)?)
     }
 
     async fn post_lifecycle(

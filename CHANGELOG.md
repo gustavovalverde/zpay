@@ -55,6 +55,18 @@ versioning resumes at 1.0.0.
     shielded payment. Read the fee from the response instead of assuming it.
 - `POST /v1/payments/sign` returns HTTP 400 with `payment_request_invalid` when
   zspend cannot pay the recipient address under the active network rules.
+- The x402 routes refuse a PCZT whose labelled outputs omit the recipient, value,
+  or note seed (`rseed`), with `zcash_exact_pczt_not_verifiable` or
+  `zcash_exact_amount_mismatch`. zspend and the demo keep these fields.
+
+### Security
+
+- `/x402/v2/verify` and `/x402/v2/settle` accepted a signed PCZT that described a
+  payment to `payTo` while its transaction paid another address or another amount.
+  A payer could get a success response without paying the merchant. zpay now checks
+  each labelled output against the note commitment in the transaction. Earlier
+  versions are affected on every network. If you relied on one, confirm on chain
+  that the payments arrived.
 
 ### Fixed
 

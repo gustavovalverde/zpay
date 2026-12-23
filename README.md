@@ -170,7 +170,7 @@ Zcash `exact` binding. The binding is `x402-zcash-exact-v1`:
 Unified Address `payTo`, and `payload.format: "pczt-v2-extractable"`.
 `/x402/v2/verify` parses and verifies the signed PCZT (Partially
 Created Zcash Transaction, Zcash's analogue of a PSBT) payment
-effects;
+effects: the outputs must commit to `payTo` and the exact amount;
 `/x402/v2/settle` extracts and broadcasts the same PCZT.
 
 PCZT extraction loads Sapling verifying parameters from the platform
