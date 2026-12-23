@@ -137,3 +137,19 @@ undocumented_unsafe_blocks = "deny"
 unused_async_trait_impl = "allow"
 unwrap_used = "deny"
 wildcard_enum_match_arm = "deny"
+
+# Payment tests build real proofs, which take minutes when these crates are not optimized.
+[profile.dev.package]
+bellman.opt-level = 3
+blake2b_simd.opt-level = 3
+bls12_381.opt-level = 3
+ff.opt-level = 3
+group.opt-level = 3
+halo2_gadgets.opt-level = 3
+halo2_poseidon.opt-level = 3
+halo2_proofs.opt-level = 3
+jubjub.opt-level = 3
+orchard.opt-level = 3
+pasta_curves.opt-level = 3
+sapling-crypto.opt-level = 3
+sinsemilla.opt-level = 3
