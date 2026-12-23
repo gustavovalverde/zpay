@@ -15,4 +15,22 @@ versioning resumes at 1.0.0.
   zpay-runtime, zpay-testkit). x402 v2 routes return 501 pending Phase 4
   implementation; MPP routes are feature-gated off pending Phase 5.
 
+### Changed
+
+- zpay, zspend, and the demo now require a zinder 1.0 server and use the
+  published `zinder-client` 1.0.0-beta.1. zinder 0.x servers are not supported,
+  and earlier zpay builds cannot connect to zinder 1.0. Upgrade both together.
+- Building from source requires Rust 1.100.
+- The Compose file reaches zinder as `http://zinder-testnet-index:9102`, the
+  alias zinder 1.0's own Compose file registers. If your stack uses another
+  name, set `ZPAY_CHAIN_SOURCE_URL` and `ZSPEND_CHAIN_SOURCE_URL`.
+- Payment confirmation no longer needs zinder to store transaction bodies.
+
+### Fixed
+
+- The chain-event subscription recovers when zinder refuses its resume cursor
+  because the cursor expired, does not decode, or came from a replaced store.
+  Previously it kept retrying the refused cursor, and reorgs were caught only
+  by the 60-second poll.
+
 [Unreleased]: https://github.com/gustavovalverde/zpay/compare/main...HEAD

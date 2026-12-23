@@ -81,11 +81,11 @@ and disclosure-message postures.
 ## Quick start
 
 Compose brings up two containers, zpay and the zspend wallet runtime. Chain
-access comes from a [zinder](https://github.com/gustavovalverde/zinder)
-wallet-serving stack you run separately: the compose file reaches its native
-WalletQuery service as `http://zinder-query:9102` over a shared Docker network,
-and `ZPAY_CHAIN_SOURCE_URL` overrides
-the address. Both networks in the file are `external: true` and belong
+access comes from a [zinder](https://github.com/ZcashFoundation/zinder)
+1.0 stack you run separately: the compose file reaches its native gRPC
+endpoint as `http://zinder-testnet-index:9102` over a shared Docker network,
+and `ZPAY_CHAIN_SOURCE_URL` overrides the address. zinder 0.x servers are not
+supported. Both networks in the file are `external: true` and belong
 to whichever stack creates them first; for standalone use, comment out
 the `networks:` blocks as the file's header describes.
 
@@ -267,7 +267,7 @@ Across the two planes, the agent obtains a signed payload from zspend's
 `/v1/payments/sign`, then hands that payload to zpay's `/settle` for
 broadcast.
 
-zpay calls [zinder](https://github.com/gustavovalverde/zinder) over gRPC
+zpay calls [zinder](https://github.com/ZcashFoundation/zinder) over gRPC
 for broadcast, chain-tip reads, and the transaction fetch the verify path
 needs. It depends on neither zinder's HTTP surface nor the chain
 directly; the only public HTTP in this loop is zpay's own.
@@ -282,7 +282,7 @@ zpay/
   docker-compose.yml        local dev: zpay + zspend with the dev-only
                               payee bypass
   railway.<service>.toml    per-service Railway deploy configs (zpay, zspend, zpay-demo)
-  rust-toolchain.toml       1.95
+  rust-toolchain.toml       1.100
   crates/
     zpay-core/              types, lifecycle, traits, ZIP-302 binding,
                               ZIP-311 verifier
@@ -377,7 +377,7 @@ zpay sits next to two sibling projects in the Zcash agent stack:
 - [zally](https://github.com/gustavovalverde/zally) is the wallet
   library; relying parties typically run zally to sign the transaction
   the facilitator hands back as a ZIP-321 URI.
-- [zinder](https://github.com/gustavovalverde/zinder) is the chain
+- [zinder](https://github.com/ZcashFoundation/zinder) is the chain
   index; zpay reads chain tip, fetches transactions, and broadcasts
   through its gRPC surface.
 
@@ -385,8 +385,7 @@ zally is pinned by git rev and zinder-client by released version in
 `Cargo.toml`; bump the pin to promote upstream changes into zpay. The pinned line tracks Ironwood,
 the NU6.3 network upgrade: Zebra is the only full validator past
 activation, `/settle` parses both current transaction formats (v5 and
-v6), and zinder stores below artifact schema 20 must be wiped and
-resynced. See
+v6), and zpay requires a zinder 1.0 server. See
 [upstream platform binding](docs/architecture/upstream-platform-binding.md).
 
 ## License

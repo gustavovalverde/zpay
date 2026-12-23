@@ -4,7 +4,7 @@ Zspend embeds Zally in the process that holds the wallet and signs the payment. 
 
 ## Build and check the endpoint
 
-Use a clean Bash shell on Linux with Git, rustup, a C/C++ toolchain, `pkg-config`, OpenSSL headers, Clang and libclang headers, protobuf compiler, Node.js, `grpcurl`, `jq`, `b2sum`, and `curl`. Install a system CA trust store for the public TLS endpoint. The [Zspend build image](https://github.com/gustavovalverde/zpay/blob/86d97f6a422521a51b1153b41f6eab70721bfc57/Dockerfile.zspend) lists the Debian build packages.
+Use a clean Bash shell on Linux with Git, rustup, a C/C++ toolchain, `pkg-config`, OpenSSL headers, Clang and libclang headers, protobuf compiler, Node.js, `grpcurl`, `jq`, `b2sum`, and `curl`. Install a system CA trust store for the public TLS endpoint. The [Zspend build image](../../Dockerfile.zspend) lists the Debian build packages.
 
 Zpay loads the public Sapling parameters at startup. If they are missing from `~/.zcash-params`, download and verify them against the BLAKE2b-512 digests used by the locked `zcash_proofs` crate.
 
@@ -31,25 +31,24 @@ Build the three binaries from a public checkout.
 ```bash
 git clone https://github.com/gustavovalverde/zpay.git
 cd zpay
-git checkout --detach 86d97f6a422521a51b1153b41f6eab70721bfc57
 cargo build --locked -p zspend-runtime -p zpay-runtime -p zpay-e2e
 bins=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.target_directory')/debug
 ```
 
-This checkout uses Rust 1.95.0 and embeds Zally v0.2.0 at `2e4ad39b23ec8403075ea51d0f7b6f2e4b52053f` with `zinder-client` 0.10.0. Keep the lockfile for this walkthrough. [Pinned lockfile](https://github.com/gustavovalverde/zpay/blob/86d97f6a422521a51b1153b41f6eab70721bfc57/Cargo.lock)
+This checkout uses Rust 1.100.0 and embeds Zally at the revision [Cargo.toml](../../Cargo.toml) pins, with `zinder-client` 1.0.0-beta.1. Keep the [lockfile](../../Cargo.lock) for this walkthrough. Checkouts that use `zinder-client` 0.x cannot reach a Zinder 1.0 server.
 
-Use the public Testnet endpoint or supply your own ready native WalletQuery endpoint with `ZINDER_GRPC_URL`. Supply the descriptor from the locked dependency to `grpcurl` so discovery works through a proxy that omits reflection.
+Use the public Testnet endpoint or supply your own ready Zinder 1.0 native endpoint with `ZINDER_GRPC_URL`. Supply the descriptor from the locked dependency to `grpcurl` so discovery works through a proxy that omits reflection.
 
 ```bash
-endpoint=${ZINDER_GRPC_URL:-https://testnet.zinder.zfnd.org:443}
+endpoint=${ZINDER_GRPC_URL:-https://testnet.wallet.zfnd.org:443}
 transport=()
 if [[ $endpoint == http://* ]]; then transport=(-plaintext); fi
 manifest=$(cargo metadata --locked --format-version 1 | jq -er '.packages[] | select(.name == "zinder-proto") | .manifest_path')
 grpcurl "${transport[@]}" -protoset "${manifest%/*}/generated/zinder_v1_descriptor.bin" \
-  -d '{}' "${endpoint#*://}" zinder.v1.wallet.WalletQuery/ServerInfo |
-  jq -e '.info | select(.common.network == "zcash-testnet" and .common.contractRevision >= 8) |
+  -d '{}' "${endpoint#*://}" zinder.v1.chain.ChainIndex/ServerInfo |
+  jq -e '.info | select(.common.network == "zcash-testnet" and .common.contractRevision >= 1) |
     {version:.common.serviceVersion, contract:.common.contractRevision, window:.reorgWindowBlocks,
-     broadcast_advertised:(.common.capabilities | index("wallet.broadcast.transaction_v1") != null)} | select(.broadcast_advertised)'
+     broadcast_advertised:(.common.capabilities | index("chain.broadcast.transaction_v1") != null)} | select(.broadcast_advertised)'
 ```
 
 ## Start the host and the facilitator

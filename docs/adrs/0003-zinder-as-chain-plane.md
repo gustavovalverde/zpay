@@ -166,3 +166,12 @@ reachable zinder has no confirmation path: `/settle` returns 502 and
 settlement reconciliation stays disabled until `ZPAY_CHAIN_SOURCE_URL` is
 set. The Decision's fallback clause and the zexplorer-fallback entries in
 Rationale, Consequences, and Out of Scope are superseded by this entry.
+
+### 2026-12-23: zinder 1.0 client
+
+The binding moves to the released `zinder-client` 1.0 line, whose native
+contract restarts at revision 1. The confirmation oracle reads
+`RemoteChainIndex::transaction_status`, which locates a mined transaction even
+when zinder cannot supply its body; only disclosure verification still reads
+transaction bytes. The subscription re-anchors after an expired, undecodable,
+or replaced-store cursor, and backs off on every other failure.
